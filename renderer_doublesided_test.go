@@ -64,10 +64,10 @@ func renderDoubleSided(t *testing.T, camZ float32, mat Material) [4]byte {
 // backFacingQuad is a 2x2 quad in the XY plane whose front (counter-clockwise, normal +Z) faces away from a camera at -Z.
 func backFacingQuad() *BufferGeometry {
 	v := []float32{
-		-1, -1, 0, 0, 0, 1, 0, 1,
-		1, -1, 0, 0, 0, 1, 1, 1,
-		1, 1, 0, 0, 0, 1, 1, 0,
-		-1, 1, 0, 0, 0, 1, 0, 0,
+		-1, -1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0,
+		1, -1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+		1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0,
+		-1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
 	}
 	return NewBufferGeometry(v, []uint32{0, 1, 2, 0, 2, 3})
 }

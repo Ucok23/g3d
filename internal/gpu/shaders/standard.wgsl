@@ -73,13 +73,15 @@ struct VertexInput {
     @location(0) position: vec3<f32>,  // 12 bytes (offset  0)
     @location(1) normal: vec3<f32>,    // 12 bytes (offset 12)
     @location(2) uv: vec2<f32>,        //  8 bytes (offset 24)
-};                                     // Stride: 32 bytes
+    @location(3) tangent: vec4<f32>,   // 16 bytes (offset 32) — xyz + handedness w
+};                                     // Stride: 48 bytes
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_position: vec3<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) world_tangent: vec4<f32>, // xyz world tangent, w = handedness
 };
 
 // --- Vertex shader ---
@@ -99,6 +101,12 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.world_normal = normalize(world_normal);
 
     out.uv = in.uv;
+    let world_t = (object.normal_model * vec4<f32>(in.tangent.xyz, 0.0)).xyz;
+    var tw = in.tangent.w;
+    if tw == 0.0 {
+        tw = 1.0;
+    }
+    out.world_tangent = vec4<f32>(world_t, tw);
 
     return out;
 }
@@ -159,10 +167,39 @@ fn env_brdf_approx(roughness: f32, n_dot_v: f32) -> vec2<f32> {
     return vec2<f32>(-1.04, 1.04) * a004 + r.zw;
 }
 
+// Procedural RoomEnvironment-class studio radiance (PMREM-like without a cubemap):
+// pale room walls + three softbox spherical gaussians (key / fill / rim). dir is a unit
+// world-space direction toward the environment. strength scales with ambient light intensity.
+fn studio_radiance(dir: vec3<f32>, strength: vec3<f32>) -> vec3<f32> {
+    let d = normalize(dir);
+    // Base room (slightly cool walls, warmer ceiling).
+    let wall = vec3<f32>(0.78, 0.80, 0.84);
+    let ceil = vec3<f32>(0.95, 0.96, 0.98);
+    var rad = mix(wall, ceil, smoothstep(-0.15, 0.85, d.y));
+    // Softboxes as spherical gaussians — directions point from surface toward light.
+    let key_dir = normalize(vec3<f32>(-0.55, 0.72, 0.42));
+    let fill_dir = normalize(vec3<f32>(0.62, 0.28, -0.55));
+    let rim_dir = normalize(vec3<f32>(0.18, 0.40, -0.88));
+    let key = vec3<f32>(1.0, 0.97, 0.92) * exp(18.0 * (dot(d, key_dir) - 1.0));
+    let fill = vec3<f32>(0.75, 0.84, 1.0) * exp(12.0 * (dot(d, fill_dir) - 1.0));
+    let rim = vec3<f32>(0.90, 0.94, 1.0) * exp(10.0 * (dot(d, rim_dir) - 1.0));
+    rad = rad + key * 1.35 + fill * 0.55 + rim * 0.45;
+    return rad * strength;
+}
+
+// Cheap irradiance estimate: sample studio radiance toward N and a few bent lobes.
+fn studio_irradiance(N: vec3<f32>, strength: vec3<f32>, gnd: vec3<f32>) -> vec3<f32> {
+    let up = studio_radiance(N, strength);
+    let side = studio_radiance(normalize(N + vec3<f32>(0.0, 0.35, 0.0)), strength);
+    let skyish = 0.65 * up + 0.35 * side;
+    return mix(gnd, skyish, 0.5 + 0.5 * N.y);
+}
+
 // Perturb surface normal N using a tangent-space normal map (OpenGL/glTF convention:
-// +R right (+u), +G up (-v), +B out (+N)) derived from screen-space derivatives of world
-// position and UV. Works without vertex TANGENT attributes on both GPU and software backends.
-fn perturb_normal(N: vec3<f32>, world_pos: vec3<f32>, uv: vec2<f32>, map_n: vec3<f32>, scale: f32) -> vec3<f32> {
+// +R right (+u), +G up (+bitangent with handedness), +B out (+N)).
+// Prefers mesh tangents (glTF TANGENT / generated); falls back to a cotangent frame from
+// screen-space derivatives when the vertex tangent is missing or degenerate.
+fn perturb_normal(N: vec3<f32>, world_pos: vec3<f32>, uv: vec2<f32>, map_n: vec3<f32>, scale: f32, world_tangent: vec4<f32>) -> vec3<f32> {
     let tx = (map_n.x * 2.0 - 1.0) * scale;
     let ty = (map_n.y * 2.0 - 1.0) * scale;
     let tz = map_n.z * 2.0 - 1.0;
@@ -170,6 +207,20 @@ fn perturb_normal(N: vec3<f32>, world_pos: vec3<f32>, uv: vec2<f32>, map_n: vec3
     if (tx * tx + ty * ty) < 1e-4 {
         return N;
     }
+
+    var T = world_tangent.xyz;
+    var use_mesh = dot(T, T) > 1e-8;
+    if use_mesh {
+        T = normalize(T - N * dot(N, T));
+        if dot(T, T) < 1e-8 {
+            use_mesh = false;
+        } else {
+            T = normalize(T);
+            let B = cross(N, T) * world_tangent.w;
+            return normalize(T * tx + B * ty + N * tz);
+        }
+    }
+
     let dp1 = dpdx(world_pos);
     let dp2 = dpdy(world_pos);
     let duv1 = dpdx(uv);
@@ -180,7 +231,7 @@ fn perturb_normal(N: vec3<f32>, world_pos: vec3<f32>, uv: vec2<f32>, map_n: vec3
         return N;
     }
     let inv_det = 1.0 / det;
-    // T points along +u, B_v points along +v; glTF/OpenGL +G points along -v (up).
+    // T points along +u, B_v points along +v; glTF/OpenGL +G points along -v (up) for cotangent.
     let T_raw = (dp1 * duv2.y - dp2 * duv1.y) * inv_det;
     let B_up_raw = -(dp2 * duv1.x - dp1 * duv2.x) * inv_det;
 
@@ -191,9 +242,9 @@ fn perturb_normal(N: vec3<f32>, world_pos: vec3<f32>, uv: vec2<f32>, map_n: vec3
     if t_len_sq < 1e-12 || b_len_sq < 1e-12 {
         return N;
     }
-    let T = T_ortho * inverseSqrt(t_len_sq);
-    let B = B_ortho * inverseSqrt(b_len_sq);
-    return normalize(T * tx + B * ty + N * tz);
+    let Tc = T_ortho * inverseSqrt(t_len_sq);
+    let Bc = B_ortho * inverseSqrt(b_len_sq);
+    return normalize(Tc * tx + Bc * ty + N * tz);
 }
 
 // 16-tap Poisson disk (unit radius) used by the soft-shadow blocker search and filter.
@@ -332,7 +383,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         N = -N;
     }
     let norm_sample = textureSample(normal_map, normal_sampler, in.uv).rgb;
-    N = perturb_normal(N, in.world_position, in.uv, norm_sample, material.extra.x);
+    N = perturb_normal(N, in.world_position, in.uv, norm_sample, material.extra.x, in.world_tangent);
 
     let mr_sample = textureSample(mr_map, mr_sampler, in.uv);
     let occ_sample = textureSample(occlusion_map, occlusion_sampler, in.uv);
@@ -359,27 +410,26 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         if light.light_type == LIGHT_AMBIENT {
             if (frame.flags & FLAG_GGX) != 0u && (frame.flags & FLAG_NO_SPECULAR) == 0u {
-                // Uniform environment: diffuse plus the split-sum specular reflection (Fresnel-weighted),
-                // which is what a uniform world lights a surface with in a path tracer.
+                // Studio softbox environment (PMREM-class analytic) + split-sum specular BRDF,
+                // with optional ground-hemisphere bounce under the product.
                 let nov = max(dot(N, V), 1e-4);
                 let f0 = mix(vec3<f32>(0.04), base_color, metalness);
                 let ab = env_brdf_approx(roughness, nov);
                 let f_r = f0 * ab.x + vec3<f32>(ab.y);
                 let kd = (vec3<f32>(1.0) - f_r) * (1.0 - metalness);
-                // Two-hemisphere environment: the ambient light above the horizon and, when set, the
-                // bounce radiance of the ground below it (a lit studio floor is a large light source).
-                let sky = light_color;
-                var gnd = sky;
+                var gnd = light_color;
                 if frame.ground.w > 0.5 {
                     gnd = frame.ground.rgb;
                 }
-                // Irradiance of a sky/ground split on a surface tilted from vertical (exact for a step environment).
-                let irradiance = mix(gnd, sky, 0.5 + 0.5 * N.y);
-                // Reflection: the horizon edge blurs with roughness.
+                let irradiance = studio_irradiance(N, light_color, gnd);
                 let R = reflect(-V, N);
-                let w = mix(0.02, 0.6, roughness);
-                let reflected = mix(gnd, sky, smoothstep(-w, w, R.y));
-                result = result + (kd * base_color * irradiance + f_r * reflected) * ao;
+                // Roughness blurs the specular probe by mixing toward irradiance.
+                let sharp = studio_radiance(R, light_color);
+                let reflected = mix(sharp, irradiance, roughness * roughness);
+                // Below-horizon reflections pick up the ground bounce.
+                let below = smoothstep(0.15, -0.25, R.y);
+                let reflected2 = mix(reflected, gnd, below * (1.0 - 0.5 * roughness));
+                result = result + (kd * base_color * irradiance + f_r * reflected2) * ao;
             } else {
                 // Ambient: uniform illumination modulated by ambient occlusion.
                 result = result + base_color * light_color * ao;

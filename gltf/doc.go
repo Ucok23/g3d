@@ -19,10 +19,9 @@
 // glTF colors are linear; g3d colors are sRGB. The loader converts the factors, and the base color texture is
 // an sRGB texture, so with Renderer.SetColorManagement(g3d.ColorManagementSRGB) the result is what glTF specifies.
 //
-// What it does not do yet, and says so in Model.Warnings instead of failing: the other textures (metallic-roughness,
-// normal, occlusion, emissive), vertex colors,
-// tangents, points and lines, cameras, lights, skins, morph targets and animations. The emissive factor
-// is set on the material, but g3d's standard shader does not draw emission yet. An asset that
+// What it does not do yet, and says so in Model.Warnings instead of failing: vertex colors,
+// points and lines, cameras, lights, skins, morph targets and animations. Tangents (TANGENT) are
+// loaded when present; otherwise they are generated from UVs. An asset that
 // requires an extension the loader does not know (Draco, meshopt, ...) is refused with an error that
 // names it.
 //

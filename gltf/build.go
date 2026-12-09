@@ -289,7 +289,7 @@ func (l *loader) addMesh(gn *g3d.Node, mi int, world mat4) error {
 		}
 		// grow the bounds with the vertices in world space
 		v := geom.Vertices()
-		for i := 0; i+7 < len(v); i += 8 {
+		for i := 0; i+2 < len(v); i += 12 {
 			l.bounds.add(world.point([3]float64{float64(v[i]), float64(v[i+1]), float64(v[i+2])}))
 		}
 		mesh := g3d.NewMesh(geom, l.material(msh.Primitives[pi].Material))
@@ -303,8 +303,8 @@ func (l *loader) addMesh(gn *g3d.Node, mi int, world mat4) error {
 
 // attrs are the vertex attributes of a primitive that the loader reads.
 type attrs struct {
-	pos, norm, uv *elems
-	spec          uvSpec // how the texture coordinates are transformed
+	pos, norm, uv, tangent *elems
+	spec                   uvSpec // how the texture coordinates are transformed
 }
 
 // uvAt returns the texture coordinates of vertex i, with the KHR_texture_transform of the material applied.
@@ -357,8 +357,13 @@ func (l *loader) readAttrs(p *primitive, uv uvSpec) (attrs, error) {
 	if _, ok := p.Attributes["COLOR_0"]; ok {
 		l.warnf("vertex colors (COLOR_0) are ignored")
 	}
-	if _, ok := p.Attributes["TANGENT"]; ok {
-		l.warnf("tangents are ignored")
+	if i, ok := p.Attributes["TANGENT"]; ok {
+		if a.tangent, err = l.accessor(i); err != nil {
+			return a, err
+		}
+		if a.tangent.ncomp != 4 || a.tangent.count != a.pos.count {
+			return a, errors.New("TANGENT must be a VEC4 with as many elements as POSITION")
+		}
 	}
 	return a, nil
 }
@@ -452,12 +457,23 @@ func (l *loader) buildGeometry(p *primitive, flip bool, uv uvSpec) (*g3d.BufferG
 	return g3d.NewBufferGeometry(verts, out), nil
 }
 
-// smoothVertices lays out one vertex per accessor element: position, normal, uv.
+// smoothVertices lays out one vertex per accessor element: position, normal, uv, tangent.
 func smoothVertices(a attrs) []float32 {
-	verts := make([]float32, 0, a.pos.count*8)
+	verts := make([]float32, 0, a.pos.count*12)
 	for i := 0; i < a.pos.count; i++ {
 		u, v := a.uvAt(i)
-		verts = append(verts, a.pos.float(i, 0), a.pos.float(i, 1), a.pos.float(i, 2), a.norm.float(i, 0), a.norm.float(i, 1), a.norm.float(i, 2), u, v)
+		var tx, ty, tz, tw float32
+		if a.tangent != nil {
+			tx, ty, tz, tw = a.tangent.float(i, 0), a.tangent.float(i, 1), a.tangent.float(i, 2), a.tangent.float(i, 3)
+			if tw == 0 {
+				tw = 1
+			}
+		}
+		verts = append(verts,
+			a.pos.float(i, 0), a.pos.float(i, 1), a.pos.float(i, 2),
+			a.norm.float(i, 0), a.norm.float(i, 1), a.norm.float(i, 2),
+			u, v, tx, ty, tz, tw,
+		)
 	}
 	return verts
 }
@@ -465,7 +481,7 @@ func smoothVertices(a attrs) []float32 {
 // flatVertices gives every triangle its own three vertices with the normal of the triangle (what the
 // specification says an asset without NORMAL looks like), and the indices that go with them.
 func flatVertices(a attrs, tris []uint32) ([]float32, []uint32) {
-	verts := make([]float32, 0, len(tris)*8)
+	verts := make([]float32, 0, len(tris)*12)
 	out := make([]uint32, 0, len(tris))
 	var next uint32
 	for t := 0; t+2 < len(tris); t += 3 {
@@ -476,8 +492,16 @@ func flatVertices(a attrs, tris []uint32) ([]float32, []uint32) {
 		}
 		n := faceNormal(p[0], p[1], p[2])
 		for k := 0; k < 3; k++ {
-			u, v := a.uvAt(int(tris[t+k]))
-			verts = append(verts, p[k][0], p[k][1], p[k][2], n[0], n[1], n[2], u, v)
+			idx := int(tris[t+k])
+			u, v := a.uvAt(idx)
+			var tx, ty, tz, tw float32
+			if a.tangent != nil {
+				tx, ty, tz, tw = a.tangent.float(idx, 0), a.tangent.float(idx, 1), a.tangent.float(idx, 2), a.tangent.float(idx, 3)
+				if tw == 0 {
+					tw = 1
+				}
+			}
+			verts = append(verts, p[k][0], p[k][1], p[k][2], n[0], n[1], n[2], u, v, tx, ty, tz, tw)
 			out = append(out, next)
 			next++
 		}

@@ -52,7 +52,8 @@ struct VertexInput {
     @location(0) position: vec3<f32>,  // 12 bytes (offset  0)
     @location(1) normal: vec3<f32>,    // 12 bytes (offset 12)
     @location(2) uv: vec2<f32>,        //  8 bytes (offset 24)
-};                                     // Stride: 32 bytes
+    @location(3) tangent: vec4<f32>,   // 16 bytes (offset 32)
+};                                     // Stride: 48 bytes
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,

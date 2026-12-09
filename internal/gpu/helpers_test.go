@@ -66,16 +66,16 @@ func TestStandardVertexLayoutStride(t *testing.T) {
 	if len(vbl) != 1 {
 		t.Fatalf("expected 1 vertex buffer layout, got %d", len(vbl))
 	}
-	if vbl[0].ArrayStride != 32 {
-		t.Errorf("ArrayStride = %d, want 32", vbl[0].ArrayStride)
+	if vbl[0].ArrayStride != 48 {
+		t.Errorf("ArrayStride = %d, want 48", vbl[0].ArrayStride)
 	}
 }
 
 func TestStandardVertexLayoutAttributes(t *testing.T) {
 	vbl := StandardVertexLayout()
 	attrs := vbl[0].Attributes
-	if len(attrs) != 3 {
-		t.Fatalf("expected 3 attributes, got %d", len(attrs))
+	if len(attrs) != 4 {
+		t.Fatalf("expected 4 attributes, got %d", len(attrs))
 	}
 
 	// Position: vec3, offset 0, location 0.
@@ -109,6 +109,17 @@ func TestStandardVertexLayoutAttributes(t *testing.T) {
 	}
 	if attrs[2].ShaderLocation != 2 {
 		t.Errorf("uv location = %d, want 2", attrs[2].ShaderLocation)
+	}
+
+	// Tangent: vec4, offset 32, location 3.
+	if attrs[3].Format != gputypes.VertexFormatFloat32x4 {
+		t.Errorf("tangent format = %v, want Float32x4", attrs[3].Format)
+	}
+	if attrs[3].Offset != 32 {
+		t.Errorf("tangent offset = %d, want 32", attrs[3].Offset)
+	}
+	if attrs[3].ShaderLocation != 3 {
+		t.Errorf("tangent location = %d, want 3", attrs[3].ShaderLocation)
 	}
 }
 

@@ -128,9 +128,9 @@ func TestParseGLBTriangle(t *testing.T) {
 		t.Fatalf("vertices %d, indices %d, want 3 and 3", g.VertexCount(), len(g.Indices()))
 	}
 	v := g.Vertices()
-	// vertex 1: position (1,0,0), normal (0,0,1), uv (0,0)
-	if !near(v[8], 1) || !near(v[9], 0) || !near(v[13], 1) {
-		t.Errorf("vertex 1 = %v", v[8:16])
+	// vertex 1: position (1,0,0), normal (0,0,1), uv (0,0) — 12 floats/vertex
+	if !near(v[12], 1) || !near(v[13], 0) || !near(v[14], 0) || !near(v[15], 0) || !near(v[16], 0) || !near(v[17], 1) {
+		t.Errorf("vertex 1 = %v", v[12:24])
 	}
 	if got := m.Bounds; !near(got.Min.X, 0) || !near(got.Max.X, 1) || !near(got.Max.Y, 1) || !near(got.Max.Z, 0) {
 		t.Errorf("bounds = %+v", got)
@@ -152,8 +152,8 @@ func TestFlatNormalsWhenNormalIsMissing(t *testing.T) {
 	g := firstMesh(&mustParse(t, glb(js, triangleBin())).Root.Node).Geometry()
 	v := g.Vertices()
 	for i := 0; i < 3; i++ {
-		if !near(v[i*8+3], 0) || !near(v[i*8+4], 0) || !near(v[i*8+5], 1) {
-			t.Errorf("vertex %d normal = %v, want +Z", i, v[i*8+3:i*8+6])
+		if !near(v[i*12+3], 0) || !near(v[i*12+4], 0) || !near(v[i*12+5], 1) {
+			t.Errorf("vertex %d normal = %v, want +Z", i, v[i*12+3:i*12+6])
 		}
 	}
 }
@@ -176,9 +176,9 @@ func TestStridedInterleavedAndNormalizedAccessors(t *testing.T) {
 	             {"bufferView":0,"byteOffset":12,"componentType":5123,"normalized":true,"count":3,"type":"VEC2"}],
 	"bufferViews":[{"buffer":0,"byteLength":72,"byteStride":24}],"buffers":[{"byteLength":72}]}`
 	g := firstMesh(&mustParse(t, glb(js, bin)).Root.Node).Geometry()
-	v := g.Vertices()                                         // flat normals: vertices are rebuilt, 8 floats each
-	if !near(v[8], 2) || !near(v[14], 1) || !near(v[15], 0) { // vertex 1: x = 2, uv = (1, 0)
-		t.Errorf("vertex 1 = %v", v[8:16])
+	v := g.Vertices()                                           // flat normals: vertices are rebuilt, 12 floats each
+	if !near(v[12], 2) || !near(v[18], 1) || !near(v[19], 0) { // vertex 1: x = 2, uv = (1, 0)
+		t.Errorf("vertex 1 = %v", v[12:24])
 	}
 	if !near(v[7], 1) { // vertex 0: uv.y = 65535/65535
 		t.Errorf("vertex 0 uv.y = %v", v[7])
@@ -362,7 +362,7 @@ func TestSparseAccessor(t *testing.T) {
 	"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":12}],"buffers":[{"byteLength":16}]}`
 	g := firstMesh(&mustParse(t, glb(js, bin)).Root.Node).Geometry()
 	v := g.Vertices()
-	if !near(v[8], 7) || !near(v[9], 8) || !near(v[10], 9) || !near(v[0], 0) {
+	if !near(v[12], 7) || !near(v[13], 8) || !near(v[14], 9) || !near(v[0], 0) {
 		t.Errorf("vertices = %v", v)
 	}
 }

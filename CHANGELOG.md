@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Mesh tangents** — standard vertex layout is now `position+normal+uv+tangent` (48 bytes). glTF `TANGENT` is loaded when present; otherwise tangents are generated from UVs (`geom.GenerateTangents`). Normal maps prefer mesh TBN and fall back to the cotangent frame.
+- **Studio softbox IBL (GGX)** — analytic RoomEnvironment-class radiance (wall/ceiling + key/fill/rim softboxes) for the ambient GGX path, still combined with `SetGroundRadiance` for the lower hemisphere.
+
 ### Changed
 - **deps:** wgpu v0.34.9 → v0.34.14, gpucontext v0.31.3 → v0.32.0, indirect naga v0.21.4 → v0.21.10. wgpu v0.34.11 compiles for 32-bit again, so CI gains a `linux/386` build leg; it is build-only because goffi v0.6.8 has no 386 syscall implementation, which g3d's tests reach through wgpu's software backend. wgpu v0.34.13 carries naga v0.21.10 with Metal/MSL shader fixes and changes no wgpu code; g3d's two WGSL shaders compile to the same output as before on every target (SPIR-V, MSL, HLSL, GLSL 330/ES300 per entry point, DXIL). wgpu v0.34.14 registers the platform hardware backends by default and adds the `wgputest` test seam; g3d's rendering behaviour is unchanged
 - **Tests use the public `wgputest` seam** — the three test files that reached into `wgpu/hal` now use `wgputest.NewNoopDevice` with its recorder (buffer creations by label, buffer binds, draw arguments, submit counts) and `wgputest.NewSoftwareDevice` for the pixel-exact software tests; the CPU-adapter fallback check stays on the public instance API. g3d no longer imports `wgpu/hal`, which wgpu v0.35.0 requires when `hal` moves under `internal/`. The software tests also stop going through the default instance, which on v0.34.14 enumerates the platform adapters first: the root package's tests went from 68.7 s to 2.1 s locally

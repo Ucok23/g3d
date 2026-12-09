@@ -69,17 +69,18 @@ func Multisample(count uint32) gputypes.MultisampleState {
 }
 
 // StandardVertexLayout returns the vertex buffer layout for the standard
-// 3D vertex format: position(vec3, loc 0) + normal(vec3, loc 1) + uv(vec2, loc 2).
-// Stride: 32 bytes.
+// 3D vertex format: position(vec3, loc 0) + normal(vec3, loc 1) + uv(vec2, loc 2) + tangent(vec4, loc 3).
+// Stride: 48 bytes.
 func StandardVertexLayout() []gputypes.VertexBufferLayout {
 	return []gputypes.VertexBufferLayout{
 		{
-			ArrayStride: 32,
+			ArrayStride: 48,
 			StepMode:    gputypes.VertexStepModeVertex,
 			Attributes: []gputypes.VertexAttribute{
 				{Format: gputypes.VertexFormatFloat32x3, Offset: 0, ShaderLocation: 0},  // position
 				{Format: gputypes.VertexFormatFloat32x3, Offset: 12, ShaderLocation: 1}, // normal
 				{Format: gputypes.VertexFormatFloat32x2, Offset: 24, ShaderLocation: 2}, // uv
+				{Format: gputypes.VertexFormatFloat32x4, Offset: 32, ShaderLocation: 3}, // tangent (+ handedness w)
 			},
 		},
 	}
