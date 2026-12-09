@@ -434,16 +434,16 @@ func TestGeneratePlane_IndicesInRange(t *testing.T) {
 // --- Layout Tests ---
 
 func TestStandardVertexStride(t *testing.T) {
-	// position(12) + normal(12) + uv(8) = 32
-	if StandardVertexStride != 32 {
-		t.Errorf("expected stride 32, got %d", StandardVertexStride)
+	// position(12) + normal(12) + uv(8) + tangent(16) = 48
+	if StandardVertexStride != 48 {
+		t.Errorf("expected stride 48, got %d", StandardVertexStride)
 	}
 }
 
 func TestFloatsPerVertex(t *testing.T) {
-	// 32 bytes / 4 bytes per float32 = 8
-	if FloatsPerVertex != 8 {
-		t.Errorf("expected 8 floats per vertex, got %d", FloatsPerVertex)
+	// 48 bytes / 4 bytes per float32 = 12
+	if FloatsPerVertex != 12 {
+		t.Errorf("expected 12 floats per vertex, got %d", FloatsPerVertex)
 	}
 	if FloatsPerVertex*4 != StandardVertexStride {
 		t.Error("FloatsPerVertex * 4 should equal StandardVertexStride")

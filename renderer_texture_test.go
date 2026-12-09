@@ -40,12 +40,12 @@ func isColor(px [4]byte, r, g, b byte) bool {
 // both directions (v = 0 is the top), so maxUV 2 makes the texture cover it twice in each direction.
 // (NewPlaneGeometry lies in the XZ plane, so it cannot be used for this.)
 func facingQuad(maxUV float32) *BufferGeometry {
-	// position (3), normal (3), uv (2)
+	// position (3), normal (3), uv (2), tangent (4) — tangent filled by NewBufferGeometry
 	v := []float32{
-		-1, -1, 0, 0, 0, 1, 0, maxUV,
-		1, -1, 0, 0, 0, 1, maxUV, maxUV,
-		1, 1, 0, 0, 0, 1, maxUV, 0,
-		-1, 1, 0, 0, 0, 1, 0, 0,
+		-1, -1, 0, 0, 0, 1, 0, maxUV, 0, 0, 0, 0,
+		1, -1, 0, 0, 0, 1, maxUV, maxUV, 0, 0, 0, 0,
+		1, 1, 0, 0, 0, 1, maxUV, 0, 0, 0, 0, 0,
+		-1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
 	}
 	return NewBufferGeometry(v, []uint32{0, 1, 2, 0, 2, 3})
 }

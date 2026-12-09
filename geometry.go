@@ -10,16 +10,17 @@ import "github.com/gogpu/g3d/internal/geom"
 //
 // Vertex data is interleaved in standard layout:
 //
-//	position(vec3, 12 bytes) + normal(vec3, 12 bytes) + uv(vec2, 8 bytes) = 32 bytes per vertex
+//	position(vec3) + normal(vec3) + uv(vec2) + tangent(vec4) = 48 bytes per vertex
 //
 // This layout matches the WGSL shader attribute locations:
 //
 //	@location(0) position: vec3<f32>  (offset 0)
 //	@location(1) normal:   vec3<f32>  (offset 12)
 //	@location(2) uv:       vec2<f32>  (offset 24)
+//	@location(3) tangent:  vec4<f32>  (offset 32) — xyz tangent, w = handedness (±1)
 type Geometry interface {
 	// Vertices returns the interleaved vertex data as float32 values.
-	// Each vertex has 8 floats: position(3) + normal(3) + uv(2).
+	// Each vertex has 12 floats: position(3) + normal(3) + uv(2) + tangent(4).
 	Vertices() []float32
 
 	// Indices returns the index buffer for indexed drawing.
@@ -57,8 +58,8 @@ type VertexAttribute struct {
 
 // StandardVertexLayout returns the vertex layout used by all built-in geometries.
 //
-// Layout: position(vec3, offset 0) + normal(vec3, offset 12) + uv(vec2, offset 24).
-// Stride: 32 bytes.
+// Layout: position(vec3, 0) + normal(vec3, 12) + uv(vec2, 24) + tangent(vec4, 32).
+// Stride: 48 bytes.
 func StandardVertexLayout() VertexLayout {
 	return VertexLayout{
 		Stride: uint64(geom.StandardVertexStride),
@@ -66,6 +67,7 @@ func StandardVertexLayout() VertexLayout {
 			{Name: "position", Offset: 0, FloatCount: 3},
 			{Name: "normal", Offset: 12, FloatCount: 3},
 			{Name: "uv", Offset: 24, FloatCount: 2},
+			{Name: "tangent", Offset: 32, FloatCount: 4},
 		},
 	}
 }
@@ -82,11 +84,13 @@ type BufferGeometry struct {
 
 // NewBufferGeometry creates a Geometry from raw interleaved vertex data and indices.
 //
-// The vertices slice must contain interleaved data with 8 floats per vertex:
-// position(3) + normal(3) + uv(2). The indices slice may be nil for non-indexed geometry.
+// The vertices slice must contain interleaved data with 12 floats per vertex:
+// position(3) + normal(3) + uv(2) + tangent(4). The indices slice may be nil for non-indexed geometry.
+// Tangents with zero length are filled via GenerateTangents when indices are present.
 //
 // The bounding box is computed from the vertex positions.
 func NewBufferGeometry(vertices []float32, indices []uint32) *BufferGeometry {
+	geom.GenerateTangents(vertices, indices)
 	return &BufferGeometry{
 		vertices: vertices,
 		indices:  indices,

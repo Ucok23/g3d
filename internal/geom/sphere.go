@@ -17,7 +17,7 @@ const DefaultHeightSegments = 16
 // Poles are handled as single shared vertices with triangles (not degenerate quads).
 // The equator and intermediate rings use quad strips decomposed into triangle pairs.
 //
-// Vertex data is interleaved: [px,py,pz, nx,ny,nz, u,v, ...] with 8 floats per vertex.
+// Vertex data is interleaved: [px,py,pz, nx,ny,nz, u,v, tx,ty,tz,tw, ...] with 12 floats per vertex.
 func GenerateSphere(radius float32, widthSegments, heightSegments int) (vertices []float32, indices []uint32) {
 	if widthSegments < 3 {
 		widthSegments = 3
@@ -95,6 +95,6 @@ func GenerateSphere(radius float32, widthSegments, heightSegments int) (vertices
 			}
 		}
 	}
-
+	GenerateTangents(vertices, indices)
 	return vertices, indices
 }
