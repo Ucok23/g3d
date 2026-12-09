@@ -50,8 +50,10 @@ func typeComponents(t string) int {
 		return 3
 	case "VEC4":
 		return 4
+	case "MAT4":
+		return 16
 	}
-	return 0 // matrices are not read by this loader
+	return 0 // other matrix types are not read by this loader
 }
 
 // elems is a decoded view of an accessor: count elements of ncomp components at a stride.

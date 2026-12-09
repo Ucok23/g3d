@@ -128,9 +128,9 @@ func TestParseGLBTriangle(t *testing.T) {
 		t.Fatalf("vertices %d, indices %d, want 3 and 3", g.VertexCount(), len(g.Indices()))
 	}
 	v := g.Vertices()
-	// vertex 1: position (1,0,0), normal (0,0,1), uv (0,0) — 12 floats/vertex
-	if !near(v[12], 1) || !near(v[13], 0) || !near(v[14], 0) || !near(v[15], 0) || !near(v[16], 0) || !near(v[17], 1) {
-		t.Errorf("vertex 1 = %v", v[12:24])
+	// vertex 1: position (1,0,0), normal (0,0,1), uv (0,0) — 16 floats/vertex
+	if !near(v[16], 1) || !near(v[17], 0) || !near(v[18], 0) || !near(v[19], 0) || !near(v[20], 0) || !near(v[21], 1) {
+		t.Errorf("vertex 1 = %v", v[16:32])
 	}
 	if got := m.Bounds; !near(got.Min.X, 0) || !near(got.Max.X, 1) || !near(got.Max.Y, 1) || !near(got.Max.Z, 0) {
 		t.Errorf("bounds = %+v", got)
@@ -152,8 +152,8 @@ func TestFlatNormalsWhenNormalIsMissing(t *testing.T) {
 	g := firstMesh(&mustParse(t, glb(js, triangleBin())).Root.Node).Geometry()
 	v := g.Vertices()
 	for i := 0; i < 3; i++ {
-		if !near(v[i*12+3], 0) || !near(v[i*12+4], 0) || !near(v[i*12+5], 1) {
-			t.Errorf("vertex %d normal = %v, want +Z", i, v[i*12+3:i*12+6])
+		if !near(v[i*16+3], 0) || !near(v[i*16+4], 0) || !near(v[i*16+5], 1) {
+			t.Errorf("vertex %d normal = %v, want +Z", i, v[i*16+3:i*16+6])
 		}
 	}
 }
@@ -176,9 +176,9 @@ func TestStridedInterleavedAndNormalizedAccessors(t *testing.T) {
 	             {"bufferView":0,"byteOffset":12,"componentType":5123,"normalized":true,"count":3,"type":"VEC2"}],
 	"bufferViews":[{"buffer":0,"byteLength":72,"byteStride":24}],"buffers":[{"byteLength":72}]}`
 	g := firstMesh(&mustParse(t, glb(js, bin)).Root.Node).Geometry()
-	v := g.Vertices()                                           // flat normals: vertices are rebuilt, 12 floats each
-	if !near(v[12], 2) || !near(v[18], 1) || !near(v[19], 0) { // vertex 1: x = 2, uv = (1, 0)
-		t.Errorf("vertex 1 = %v", v[12:24])
+	v := g.Vertices()                                           // flat normals: vertices are rebuilt, 16 floats each
+	if !near(v[16], 2) || !near(v[22], 1) || !near(v[23], 0) { // vertex 1: x = 2, uv = (1, 0)
+		t.Errorf("vertex 1 = %v", v[16:32])
 	}
 	if !near(v[7], 1) { // vertex 0: uv.y = 65535/65535
 		t.Errorf("vertex 0 uv.y = %v", v[7])
@@ -378,7 +378,7 @@ func TestSparseAccessor(t *testing.T) {
 	"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":12}],"buffers":[{"byteLength":16}]}`
 	g := firstMesh(&mustParse(t, glb(js, bin)).Root.Node).Geometry()
 	v := g.Vertices()
-	if !near(v[12], 7) || !near(v[13], 8) || !near(v[14], 9) || !near(v[0], 0) {
+	if !near(v[16], 7) || !near(v[17], 8) || !near(v[18], 9) || !near(v[0], 0) {
 		t.Errorf("vertices = %v", v)
 	}
 }
@@ -541,5 +541,66 @@ func TestBadNodeTransformsAreRefused(t *testing.T) {
 		if _, err := Parse(triangleGLB(extra, "", "")); err == nil {
 			t.Errorf("a %s with the wrong length should be refused", name)
 		}
+	}
+}
+
+func TestVertexColorsModulateLayout(t *testing.T) {
+	// positions + normals + COLOR_0 (VEC3) + indices
+	posNorm := append(f32s(0, 0, 0, 1, 0, 0, 0, 1, 0), f32s(0, 0, 1, 0, 0, 1, 0, 0, 1)...)
+	cols := f32s(1, 0, 0, 0, 1, 0, 0, 0, 1)
+	idx := pad4(u16s(0, 1, 2))
+	bin := append(append(posNorm, cols...), idx...)
+	js := `{"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+	"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"COLOR_0":2},"indices":3}]}],
+	"accessors":[
+	  {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+	  {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+	  {"bufferView":2,"componentType":5126,"count":3,"type":"VEC3"},
+	  {"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}],
+	"bufferViews":[
+	  {"buffer":0,"byteLength":36},
+	  {"buffer":0,"byteOffset":36,"byteLength":36},
+	  {"buffer":0,"byteOffset":72,"byteLength":36},
+	  {"buffer":0,"byteOffset":108,"byteLength":6}],
+	"buffers":[{"byteLength":%d}]}`
+	g := firstMesh(&mustParse(t, glb(fmt.Sprintf(js, len(bin)), bin)).Root.Node).Geometry()
+	v := g.Vertices()
+	// vertex 0 color at float offset 12
+	if !near(v[12], 1) || !near(v[13], 0) || !near(v[14], 0) || !near(v[15], 1) {
+		t.Errorf("vertex 0 color = %v, want red opaque", v[12:16])
+	}
+	if !near(v[16+12], 0) || !near(v[16+13], 1) {
+		t.Errorf("vertex 1 color = %v, want green", v[28:32])
+	}
+	m := mustParse(t, glb(fmt.Sprintf(js, len(bin)), bin))
+	for _, w := range m.Warnings {
+		if strings.Contains(w, "COLOR_0") {
+			t.Errorf("unexpected COLOR_0 warning: %v", m.Warnings)
+		}
+	}
+}
+
+func TestMorphTargetsApplyWeights(t *testing.T) {
+	// base positions of a triangle; one morph target shifts vertex 0 by (1,0,0); weight 0.5 → +0.5
+	bin := append(f32s(0, 0, 0, 1, 0, 0, 0, 1, 0), f32s(1, 0, 0, 0, 0, 0, 0, 0, 0)...)
+	bin = append(bin, pad4(u16s(0, 1, 2))...)
+	js := `{"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+	"meshes":[{"weights":[0.5],"primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":1}],"indices":2}]}],
+	"accessors":[
+	  {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+	  {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+	  {"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"}],
+	"bufferViews":[
+	  {"buffer":0,"byteLength":36},
+	  {"buffer":0,"byteOffset":36,"byteLength":36},
+	  {"buffer":0,"byteOffset":72,"byteLength":6}],
+	"buffers":[{"byteLength":%d}]}`
+	g := firstMesh(&mustParse(t, glb(fmt.Sprintf(js, len(bin)), bin)).Root.Node).Geometry()
+	v := g.Vertices()
+	if !near(v[0], 0.5) || !near(v[1], 0) || !near(v[2], 0) {
+		t.Errorf("morphed vertex 0 = %v, want (0.5,0,0)", v[0:3])
+	}
+	if !near(v[16], 1) {
+		t.Errorf("vertex 1 x = %v, want 1 (unchanged)", v[16])
 	}
 }

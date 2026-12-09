@@ -77,19 +77,21 @@ func Parse(data []byte, opts ...Option) (*Model, error) {
 
 // loader holds the state of one Parse.
 type loader struct {
-	doc      *document
-	bin      []byte
-	baseDir  string
-	buffers  [][]byte
-	warnings []string
-	seen     map[string]bool
-	geoms    map[geomKey]*g3d.BufferGeometry
-	mats     map[int]g3d.Material
-	slots    map[int]*mapSlot        // the resolved base color texture of each material
-	texs     map[texKey]*g3d.Texture // built textures by (index, linear)
-	images   map[int]image.Image     // decoded images by index
-	pixels   int64                // pixels of the images decoded so far
-	bounds   bbox
+	doc          *document
+	bin          []byte
+	baseDir      string
+	buffers      [][]byte
+	warnings     []string
+	seen         map[string]bool
+	geoms        map[geomKey]*g3d.BufferGeometry
+	mats         map[int]g3d.Material
+	slots        map[int]*mapSlot        // the resolved base color texture of each material
+	texs         map[texKey]*g3d.Texture // built textures by (index, linear)
+	images       map[int]image.Image     // decoded images by index
+	pixels       int64                   // pixels of the images decoded so far
+	bounds       bbox
+	gNodes       []*g3d.Node  // glTF node index → built g3d node (per scene build)
+	pendingSkins []pendingSkin
 }
 
 // warnf records a reason once.

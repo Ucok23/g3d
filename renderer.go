@@ -324,6 +324,10 @@ func (r *Renderer) buildFrameUniforms(scene *Scene, camera Camera, cameraPos Vec
 			LightType: lu.Kind,
 			Color:     r.lightColor(lu.Color),
 			Intensity: lu.Intensity,
+			Axis:      lu.Axis,
+			Range:     lu.Range,
+			InnerCos:  lu.InnerCos,
+			OuterCos:  lu.OuterCos,
 		}
 		lightIdx++
 	})

@@ -7,8 +7,8 @@ import (
 )
 
 func TestFrameUniformsSize(t *testing.T) {
-	if FrameUniformsSize != 336 {
-		t.Errorf("FrameUniformsSize = %d, want 336", FrameUniformsSize)
+	if FrameUniformsSize != 464 {
+		t.Errorf("FrameUniformsSize = %d, want 464", FrameUniformsSize)
 	}
 }
 
@@ -122,8 +122,8 @@ func TestPackFrameUniformsLights(t *testing.T) {
 		t.Errorf("light[0].Intensity = %f, want 0.8", intensity)
 	}
 
-	// LightCount at offset 208.
-	lightCount := binary.LittleEndian.Uint32(buf[208:212])
+	// LightCount at offset 336.
+	lightCount := binary.LittleEndian.Uint32(buf[336:340])
 	if lightCount != 1 {
 		t.Errorf("LightCount = %d, want 1", lightCount)
 	}
@@ -135,8 +135,8 @@ func TestPackFrameUniformsPaddingZero(t *testing.T) {
 
 	buf := PackFrameUniforms(data)
 
-	// The flags (offset 212) are zero unless set, and the padding at 216 and 220 is always zero.
-	for _, off := range []int{212, 216, 220} {
+	// The flags (offset 340) are zero unless set, and exposure/env at 344/348 are zero.
+	for _, off := range []int{340, 344, 348} {
 		val := binary.LittleEndian.Uint32(buf[off : off+4])
 		if val != 0 {
 			t.Errorf("padding at offset %d = %d, want 0", off, val)
@@ -147,12 +147,12 @@ func TestPackFrameUniformsPaddingZero(t *testing.T) {
 func TestPackFrameUniformsFlags(t *testing.T) {
 	data := &FrameUniformsData{LightCount: 1, Flags: 3}
 	buf := PackFrameUniforms(data)
-	if got := binary.LittleEndian.Uint32(buf[212:216]); got != 3 {
-		t.Errorf("flags at offset 212 = %d, want 3", got)
+	if got := binary.LittleEndian.Uint32(buf[340:344]); got != 3 {
+		t.Errorf("flags at offset 340 = %d, want 3", got)
 	}
-	for _, off := range []int{208, 216, 220} { // the light count is untouched and the padding stays zero
+	for _, off := range []int{336, 344, 348} { // light count untouched; exposure/env zero
 		want := uint32(0)
-		if off == 208 {
+		if off == 336 {
 			want = 1
 		}
 		if got := binary.LittleEndian.Uint32(buf[off : off+4]); got != want {

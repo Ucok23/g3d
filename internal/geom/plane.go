@@ -7,7 +7,7 @@ package geom
 // Three.js and most 3D engines.
 //
 // The result is 4 vertices and 6 indices (2 triangles).
-// Vertex data is interleaved: [px,py,pz, nx,ny,nz, u,v, tx,ty,tz,tw, ...] with 12 floats per vertex.
+// Vertex data is interleaved: [px,py,pz, nx,ny,nz, u,v, tx,ty,tz,tw, cr,cg,cb,ca, ...] with 16 floats per vertex.
 // Winding order is counter-clockwise when viewed from above (+Y looking down).
 func GeneratePlane(width, height float32) (vertices []float32, indices []uint32) {
 	hw := width * 0.5

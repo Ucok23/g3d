@@ -13,21 +13,26 @@
 // --- Uniform structs (must match Go layout byte-for-byte) ---
 
 struct LightData {
-    direction: vec3<f32>,    // 12 bytes (offset 0)
-    light_type: u32,         //  4 bytes (offset 12) — row total: 16
-    color: vec3<f32>,        // 12 bytes (offset 16)
-    intensity: f32,          //  4 bytes (offset 28) — row total: 16
-};                           // Total: 32 bytes, 16-byte aligned
+    direction: vec3<f32>,
+    light_type: u32,
+    color: vec3<f32>,
+    intensity: f32,
+    axis: vec3<f32>,
+    range: f32,
+    inner_cos: f32,
+    outer_cos: f32,
+    _pad: vec2<f32>,
+};                           // Total: 64 bytes
 
 struct FrameUniforms {
     view_projection: mat4x4<f32>,    //  64 bytes (offset   0)
-    camera_position: vec4<f32>,      //  16 bytes (offset  64) — vec4, NOT vec3!
-    lights: array<LightData, 4>,     // 128 bytes (offset  80) — 4 x 32
-    light_count: u32,                //   4 bytes (offset 208)
-    flags: u32,                      //   4 bytes (offset 212) — FLAG_MANAGED | FLAG_ENCODE_OUTPUT
-    _pad1: u32,                      //   4 bytes (offset 216)
-    _pad2: u32,                      //   4 bytes (offset 220)
-};                                   // Total: 224 bytes, 16-byte aligned
+    camera_position: vec4<f32>,      //  16 bytes (offset  64)
+    lights: array<LightData, 4>,     // 256 bytes (offset  80)
+    light_count: u32,                //   4 bytes (offset 336)
+    flags: u32,                      //   4 bytes (offset 340)
+    _pad1: u32,
+    _pad2: u32,
+};
 
 struct ObjectUniforms {
     model: mat4x4<f32>,              // 64 bytes (offset  0)
@@ -49,15 +54,17 @@ struct MaterialUniforms {
 // --- Vertex I/O ---
 
 struct VertexInput {
-    @location(0) position: vec3<f32>,  // 12 bytes (offset  0)
-    @location(1) normal: vec3<f32>,    // 12 bytes (offset 12)
-    @location(2) uv: vec2<f32>,        //  8 bytes (offset 24)
-    @location(3) tangent: vec4<f32>,   // 16 bytes (offset 32)
-};                                     // Stride: 48 bytes
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+    @location(4) color: vec4<f32>,
+};                                     // Stride: 64 bytes
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
 };
 
 // --- Vertex shader ---
@@ -69,6 +76,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     let world_pos = object.model * vec4<f32>(in.position, 1.0);
     out.clip_position = frame.view_projection * world_pos;
     out.uv = in.uv;
+    out.color = in.color;
 
     return out;
 }
@@ -104,9 +112,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (frame.flags & FLAG_MANAGED) != 0u {
         color = srgb_to_linear(color);
     }
-    var rgb = color * texel.rgb;
+    var rgb = color * texel.rgb * in.color.rgb;
     if (frame.flags & FLAG_ENCODE_OUTPUT) != 0u {
         rgb = linear_to_srgb(rgb);
     }
-    return vec4<f32>(rgb, material.color.a * texel.a);
+    return vec4<f32>(rgb, material.color.a * texel.a * in.color.a);
 }

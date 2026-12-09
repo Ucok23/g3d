@@ -20,11 +20,14 @@
 // glTF colors are linear; g3d colors are sRGB. The loader converts the factors, and the base color texture is
 // an sRGB texture, so with Renderer.SetColorManagement(g3d.ColorManagementSRGB) the result is what glTF specifies.
 //
-// What it does not do yet, and says so in Model.Warnings instead of failing: vertex colors,
-// points and lines, cameras, lights, skins, morph targets and animations. Tangents (TANGENT) are
-// loaded when present; otherwise they are generated from UVs. An asset that
-// requires an extension the loader does not know (Draco, meshopt, ...) is refused with an error that
-// names it.
+// Vertex colors (COLOR_0) modulate base color. Morph targets are applied at load time using
+// mesh.weights (static bake). Skins are applied at load time in the file's rest/bind pose using
+// JOINTS_0/WEIGHTS_0 and inverse bind matrices — there is no runtime animation sampler yet.
+//
+// What it does not do yet, and says so in Model.Warnings instead of failing: points and lines,
+// cameras, lights (KHR_lights_punctual), and animations. Tangents (TANGENT) are loaded when present;
+// otherwise they are generated from UVs. An asset that requires an extension the loader does not know
+// (Draco, meshopt, ...) is refused with an error that names it.
 //
 // glTF is right-handed with +Y up and meters as the unit, like g3d, so positions are used as they are.
 package gltf

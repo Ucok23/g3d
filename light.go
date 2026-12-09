@@ -16,13 +16,15 @@ const (
 	// LightKindDirectional is a parallel light from an infinite distance.
 	LightKindDirectional LightKind = 1
 
-	// Phase 2:
-	// LightKindPoint LightKind = 2
-	// LightKindSpot  LightKind = 3
+	// LightKindPoint is an omnidirectional punctual light with distance attenuation.
+	LightKindPoint LightKind = 2
+
+	// LightKindSpot is a conical punctual light with distance and angular attenuation.
+	LightKindSpot LightKind = 3
 )
 
 // Light provides illumination data for the renderer. Every light type
-// (ambient, directional, and future point/spot) implements this interface.
+// (ambient, directional, point, spot) implements this interface.
 // The renderer collects all lights from the scene and packs their data into
 // a uniform buffer each frame.
 type Light interface {
@@ -40,6 +42,8 @@ type Light interface {
 type LightOption interface {
 	applyAmbientLight(l *AmbientLight)
 	applyDirectionalLight(l *DirectionalLight)
+	applyPointLight(l *PointLight)
+	applySpotLight(l *SpotLight)
 }
 
 // --- Shared light options ---
@@ -48,6 +52,8 @@ type lightColorOption struct{ c Color }
 
 func (o lightColorOption) applyAmbientLight(l *AmbientLight)         { l.color = o.c }
 func (o lightColorOption) applyDirectionalLight(l *DirectionalLight) { l.color = o.c }
+func (o lightColorOption) applyPointLight(l *PointLight)             { l.color = o.c }
+func (o lightColorOption) applySpotLight(l *SpotLight)               { l.color = o.c }
 
 // WithLightColor sets the light color. Applies to all light types.
 func WithLightColor(c Color) LightOption { return lightColorOption{c} }
@@ -56,34 +62,70 @@ type lightIntensityOption struct{ v float32 }
 
 func (o lightIntensityOption) applyAmbientLight(l *AmbientLight)         { l.intensity = o.v }
 func (o lightIntensityOption) applyDirectionalLight(l *DirectionalLight) { l.intensity = o.v }
+func (o lightIntensityOption) applyPointLight(l *PointLight)             { l.intensity = o.v }
+func (o lightIntensityOption) applySpotLight(l *SpotLight)               { l.intensity = o.v }
 
 // WithLightIntensity sets the light intensity. Applies to all light types.
 func WithLightIntensity(v float32) LightOption { return lightIntensityOption{v} }
 
-// LightUniform is the GPU-side representation of a single light source.
-// The struct layout matches the WGSL DirectionalLight struct exactly (32 bytes,
-// 16-byte aligned). Fields are ordered to satisfy WGSL alignment rules:
-//
-//	offset  0: Direction [3]float32  (12 bytes — vec3<f32>)
-//	offset 12: Kind      uint32      (4 bytes  — padding slot + discriminant)
-//	offset 16: Color     [3]float32  (12 bytes — vec3<f32>)
-//	offset 28: Intensity float32     (4 bytes)
-//	Total: 32 bytes, 16-byte aligned
-//
-// The Direction+Kind pair fills a full 16-byte row, and Color+Intensity fills
-// the second 16-byte row, satisfying WGSL vec3<f32> alignment requirements.
-type LightUniform struct {
-	Direction [3]float32 // world-space direction (unused for ambient)
-	Kind      uint32     // LightKind discriminant
-	Color     [3]float32 // linear RGB color
-	Intensity float32    // intensity multiplier
+type lightRangeOption struct{ v float32 }
+
+func (o lightRangeOption) applyAmbientLight(l *AmbientLight)             {}
+func (o lightRangeOption) applyDirectionalLight(l *DirectionalLight)     {}
+func (o lightRangeOption) applyPointLight(l *PointLight)                 { l.range_ = o.v }
+func (o lightRangeOption) applySpotLight(l *SpotLight)                   { l.range_ = o.v }
+
+// WithLightRange sets the distance attenuation range for point and spot lights.
+// Zero means no hard cutoff (inverse-square only). Values > 0 apply the glTF
+// punctual range window: saturate(1 - (d/range)^4)^2.
+func WithLightRange(v float32) LightOption { return lightRangeOption{v} }
+
+type spotAngleOption struct{ inner, outer float32 }
+
+func (o spotAngleOption) applyAmbientLight(l *AmbientLight)         {}
+func (o spotAngleOption) applyDirectionalLight(l *DirectionalLight) {}
+func (o spotAngleOption) applyPointLight(l *PointLight)             {}
+func (o spotAngleOption) applySpotLight(l *SpotLight) {
+	l.innerCone = o.inner
+	l.outerCone = o.outer
 }
 
-// LightUniformSize is the byte size of a single LightUniform (32 bytes).
-const LightUniformSize = 32
+// WithSpotAngles sets the inner and outer cone half-angles in radians for a spot light.
+// Fragments inside the inner cone receive full intensity; between inner and outer the
+// intensity falls off smoothly to zero (glTF KHR_lights_punctual).
+func WithSpotAngles(innerRadians, outerRadians float32) LightOption {
+	return spotAngleOption{inner: innerRadians, outer: outerRadians}
+}
 
-// Bytes encodes the LightUniform as 32 bytes in little-endian format for GPU
-// upload. The layout matches the WGSL struct byte-for-byte.
+// LightUniform is the GPU-side representation of a single light source.
+// Layout matches the WGSL LightData struct (64 bytes, 16-byte aligned):
+//
+//	offset  0: Direction [3]float32  — directional axis, or world position for point/spot
+//	offset 12: Kind      uint32
+//	offset 16: Color     [3]float32
+//	offset 28: Intensity float32
+//	offset 32: Axis      [3]float32  — spot cone axis (world); unused for ambient/directional/point
+//	offset 44: Range     float32     — attenuation range (0 = no cutoff)
+//	offset 48: InnerCos  float32     — cos(inner cone half-angle) for spot
+//	offset 52: OuterCos  float32     — cos(outer cone half-angle) for spot
+//	offset 56: pad       [2]float32
+//	Total: 64 bytes
+type LightUniform struct {
+	Direction [3]float32 // direction (directional) or world position (point/spot)
+	Kind      uint32
+	Color     [3]float32
+	Intensity float32
+	Axis      [3]float32 // spot cone axis
+	Range     float32
+	InnerCos  float32
+	OuterCos  float32
+	Pad       [2]float32
+}
+
+// LightUniformSize is the byte size of a single LightUniform (64 bytes).
+const LightUniformSize = 64
+
+// Bytes encodes the LightUniform as 64 bytes in little-endian format for GPU upload.
 func (u LightUniform) Bytes() []byte {
 	var buf [LightUniformSize]byte
 	binary.LittleEndian.PutUint32(buf[0:4], math.Float32bits(u.Direction[0]))
@@ -94,5 +136,13 @@ func (u LightUniform) Bytes() []byte {
 	binary.LittleEndian.PutUint32(buf[20:24], math.Float32bits(u.Color[1]))
 	binary.LittleEndian.PutUint32(buf[24:28], math.Float32bits(u.Color[2]))
 	binary.LittleEndian.PutUint32(buf[28:32], math.Float32bits(u.Intensity))
+	binary.LittleEndian.PutUint32(buf[32:36], math.Float32bits(u.Axis[0]))
+	binary.LittleEndian.PutUint32(buf[36:40], math.Float32bits(u.Axis[1]))
+	binary.LittleEndian.PutUint32(buf[40:44], math.Float32bits(u.Axis[2]))
+	binary.LittleEndian.PutUint32(buf[44:48], math.Float32bits(u.Range))
+	binary.LittleEndian.PutUint32(buf[48:52], math.Float32bits(u.InnerCos))
+	binary.LittleEndian.PutUint32(buf[52:56], math.Float32bits(u.OuterCos))
+	binary.LittleEndian.PutUint32(buf[56:60], math.Float32bits(u.Pad[0]))
+	binary.LittleEndian.PutUint32(buf[60:64], math.Float32bits(u.Pad[1]))
 	return buf[:]
 }

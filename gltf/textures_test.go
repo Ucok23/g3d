@@ -249,13 +249,13 @@ func TestTheSameTextureIsSharedByMaterials(t *testing.T) {
 	}
 }
 
-// uvs returns the texture coordinates of the three vertices of the first mesh (flat normals: 12 floats per vertex).
+// uvs returns the texture coordinates of the three vertices of the first mesh (flat normals: 16 floats per vertex).
 func uvs(t testing.TB, m *Model) [3][2]float32 {
 	t.Helper()
 	v := firstMesh(&m.Root.Node).Geometry().Vertices()
 	var out [3][2]float32
 	for i := 0; i < 3; i++ {
-		out[i] = [2]float32{v[i*12+6], v[i*12+7]}
+		out[i] = [2]float32{v[i*16+6], v[i*16+7]}
 	}
 	return out
 }
@@ -323,9 +323,9 @@ func TestGeometryIsNotSharedBetweenDifferentTransforms(t *testing.T) {
 	if a == b {
 		t.Fatal("the same vertices with two different texture transforms must be two geometries")
 	}
-	// flat normals: 12 floats per vertex, u at 6; vertex 1 is (1,0), scaled to u = 2 only in the second geometry
-	if a.Vertices()[12+6] != 1 || b.Vertices()[12+6] != 2 {
-		t.Errorf("vertex 1 u = %v and %v, want 1 and 2", a.Vertices()[12+6], b.Vertices()[12+6])
+	// flat normals: 16 floats per vertex, u at 6; vertex 1 is (1,0), scaled to u = 2 only in the second geometry
+	if a.Vertices()[16+6] != 1 || b.Vertices()[16+6] != 2 {
+		t.Errorf("vertex 1 u = %v and %v, want 1 and 2", a.Vertices()[16+6], b.Vertices()[16+6])
 	}
 }
 

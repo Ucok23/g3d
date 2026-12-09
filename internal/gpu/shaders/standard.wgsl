@@ -14,25 +14,30 @@
 // --- Uniform structs (must match Go layout byte-for-byte) ---
 
 struct LightData {
-    direction: vec3<f32>,    // 12 bytes (offset 0)
-    light_type: u32,         //  4 bytes (offset 12) — row total: 16
+    direction: vec3<f32>,    // 12 bytes (offset 0) — dir (directional) or world position (point/spot)
+    light_type: u32,         //  4 bytes (offset 12)
     color: vec3<f32>,        // 12 bytes (offset 16)
-    intensity: f32,          //  4 bytes (offset 28) — row total: 16
-};                           // Total: 32 bytes, 16-byte aligned
+    intensity: f32,          //  4 bytes (offset 28)
+    axis: vec3<f32>,         // 12 bytes (offset 32) — spot cone axis
+    range: f32,              //  4 bytes (offset 44)
+    inner_cos: f32,          //  4 bytes (offset 48)
+    outer_cos: f32,          //  4 bytes (offset 52)
+    _pad: vec2<f32>,         //  8 bytes (offset 56)
+};                           // Total: 64 bytes, 16-byte aligned
 
 struct FrameUniforms {
     view_projection: mat4x4<f32>,       //  64 bytes (offset   0)
     camera_position: vec4<f32>,         //  16 bytes (offset  64) — vec4, NOT vec3!
-    lights: array<LightData, 4>,        // 128 bytes (offset  80) — 4 x 32
-    light_count: u32,                   //   4 bytes (offset 208)
-    flags: u32,                         //   4 bytes (offset 212) — FLAG_MANAGED | FLAG_ENCODE_OUTPUT | FLAG_TONEMAP_*
-    exposure: f32,                      //   4 bytes (offset 216) — tone-mapping exposure multiplier
-    env_intensity: f32,                 //   4 bytes (offset 220) — Environment probe scale
-    light_view_projection: mat4x4<f32>, //  64 bytes (offset 224) — directional shadow matrix
-    shadow_params: vec4<f32>,           //  16 bytes (offset 288) — x=depthBias, y=normalBias, z=texelSize, w=lightIdx+1
-    shadow_soft: vec4<f32>,             //  16 bytes (offset 304) — x=mapWorldWidth, y=depthRangeWorld, z=softness tan(angular radius), w=mapWorldHeight
-    ground: vec4<f32>,                  //  16 bytes (offset 320) — rgb=linear radiance of the lower hemisphere, w=1 when enabled
-};                                      // Total: 336 bytes, 16-byte aligned
+    lights: array<LightData, 4>,        // 256 bytes (offset  80) — 4 x 64
+    light_count: u32,                   //   4 bytes (offset 336)
+    flags: u32,                         //   4 bytes (offset 340) — FLAG_MANAGED | FLAG_ENCODE_OUTPUT | FLAG_TONEMAP_*
+    exposure: f32,                      //   4 bytes (offset 344) — tone-mapping exposure multiplier
+    env_intensity: f32,                 //   4 bytes (offset 348) — Environment probe scale
+    light_view_projection: mat4x4<f32>, //  64 bytes (offset 352) — directional shadow matrix
+    shadow_params: vec4<f32>,           //  16 bytes (offset 416) — x=depthBias, y=normalBias, z=texelSize, w=lightIdx+1
+    shadow_soft: vec4<f32>,             //  16 bytes (offset 432) — x=mapWorldWidth, y=depthRangeWorld, z=softness tan(angular radius), w=mapWorldHeight
+    ground: vec4<f32>,                  //  16 bytes (offset 448) — rgb=linear radiance of the lower hemisphere, w=1 when enabled
+};                                      // Total: 464 bytes, 16-byte aligned
 
 struct ObjectUniforms {
     model: mat4x4<f32>,              // 64 bytes (offset  0)
@@ -79,7 +84,8 @@ struct VertexInput {
     @location(1) normal: vec3<f32>,    // 12 bytes (offset 12)
     @location(2) uv: vec2<f32>,        //  8 bytes (offset 24)
     @location(3) tangent: vec4<f32>,   // 16 bytes (offset 32) — xyz + handedness w
-};                                     // Stride: 48 bytes
+    @location(4) color: vec4<f32>,     // 16 bytes (offset 48) — vertex color
+};                                     // Stride: 64 bytes
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -87,6 +93,7 @@ struct VertexOutput {
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) world_tangent: vec4<f32>, // xyz world tangent, w = handedness
+    @location(4) color: vec4<f32>,
 };
 
 // --- Vertex shader ---
@@ -112,6 +119,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
         tw = 1.0;
     }
     out.world_tangent = vec4<f32>(world_t, tw);
+    out.color = in.color;
 
     return out;
 }
@@ -401,6 +409,70 @@ fn sample_shadow(world_pos: vec3<f32>, world_normal: vec3<f32>, light_dir: vec3<
 // Light type constants (must match Go LightKind values).
 const LIGHT_AMBIENT: u32 = 0u;
 const LIGHT_DIRECTIONAL: u32 = 1u;
+const LIGHT_POINT: u32 = 2u;
+const LIGHT_SPOT: u32 = 3u;
+
+// glTF punctual distance attenuation.
+fn punctual_attenuation(distance: f32, range: f32) -> f32 {
+    let d2 = max(distance * distance, 0.01);
+    var atten = 1.0 / d2;
+    if range > 0.0 {
+        let x = clamp(1.0 - pow(distance / range, 4.0), 0.0, 1.0);
+        atten = atten * x * x;
+    }
+    return atten;
+}
+
+// Shared GGX / Blinn-Phong evaluation for a punctual light direction L (surface → light).
+fn shade_punctual(
+    N: vec3<f32>, V: vec3<f32>, L: vec3<f32>,
+    light_color: vec3<f32>,
+    diffuse_albedo: vec3<f32>, base_color: vec3<f32>,
+    spec_tint: vec3<f32>, specular_strength: f32, shininess: f32,
+    roughness: f32, metalness: f32, dielectric_f0: f32, clearcoat: f32, clearcoat_roughness: f32,
+) -> vec3<f32> {
+    let H = normalize(L + V);
+    let NdotL = max(dot(N, L), 0.0);
+    let NdotH = max(dot(N, H), 0.0);
+
+    var lit_albedo = diffuse_albedo;
+    if (frame.flags & FLAG_NO_SPECULAR) != 0u {
+        lit_albedo = base_color;
+    }
+    var diffuse = lit_albedo * NdotL;
+    var specular = spec_tint * pow(NdotH, shininess) * specular_strength;
+    if ((frame.flags & FLAG_GGX) != 0u) && ((frame.flags & FLAG_NO_SPECULAR) == 0u) {
+        let NdotV = max(dot(N, V), 1e-4);
+        let VdotH = max(dot(V, H), 0.0);
+        let a = max(roughness * roughness, 0.02);
+        let a2 = a * a;
+        let d_den = NdotH * NdotH * (a2 - 1.0) + 1.0;
+        let D = a2 / (PI * d_den * d_den);
+        let vis_smith = 0.5 / (NdotL * sqrt(NdotV * NdotV * (1.0 - a2) + a2) + NdotV * sqrt(NdotL * NdotL * (1.0 - a2) + a2) + 1e-5);
+        let f0 = mix(vec3<f32>(dielectric_f0), base_color, metalness);
+        let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - VdotH, 5.0);
+        let single = fresnel * (D * vis_smith * PI * NdotL);
+        let ab_dir = env_brdf_approx(roughness, NdotV);
+        let f_ms = multi_scatter_energy(f0, ab_dir);
+        specular = single + f_ms * NdotL;
+        diffuse = (vec3<f32>(1.0) - fresnel) * diffuse_albedo * NdotL;
+
+        if clearcoat > 0.0 {
+            let ac = max(clearcoat_roughness * clearcoat_roughness, 0.02);
+            let ac2 = ac * ac;
+            let d_den_c = NdotH * NdotH * (ac2 - 1.0) + 1.0;
+            let Dc = ac2 / (PI * d_den_c * d_den_c);
+            let vis_c = 0.5 / (NdotL * sqrt(NdotV * NdotV * (1.0 - ac2) + ac2) + NdotV * sqrt(NdotL * NdotL * (1.0 - ac2) + ac2) + 1e-5);
+            let Fc = vec3<f32>(0.04) + vec3<f32>(0.96) * pow(1.0 - VdotH, 5.0);
+            let coat = clearcoat * Fc * (Dc * vis_c * PI * NdotL);
+            diffuse = diffuse * (1.0 - clearcoat * Fc.x);
+            specular = specular * (1.0 - clearcoat * Fc.x) + coat;
+        }
+    } else if (frame.flags & FLAG_NO_SPECULAR) != 0u {
+        specular = vec3<f32>(0.0);
+    }
+    return (diffuse + specular) * light_color;
+}
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -411,8 +483,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (frame.flags & FLAG_MANAGED) != 0u {
         tint = srgb_to_linear(tint);
     }
-    let base_color = tint * texel.rgb;
-    let alpha = material.color.a * texel.a;
+    var vcol = in.color.rgb;
+    if (frame.flags & FLAG_MANAGED) != 0u {
+        // glTF COLOR_0 is linear; when color management is on, material tint is sRGB
+        // but vertex colors stay linear (Khronos).
+        vcol = in.color.rgb;
+    }
+    let base_color = tint * texel.rgb * vcol;
+    let alpha = material.color.a * texel.a * in.color.a;
 
     // Alpha test (AlphaModeMask): discard fragments below cutoff.
     if alpha < material.alpha_cutoff {
@@ -530,60 +608,41 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 result = result + base_color * light_color * ao;
             }
         } else if light.light_type == LIGHT_DIRECTIONAL {
-            // Blinn-Phong directional light with metallic-roughness modulation.
             let L = normalize(-light.direction);
-            let H = normalize(L + V);
-
-            let NdotL = max(dot(N, L), 0.0);
-            let NdotH = max(dot(N, H), 0.0);
-
-            // Diffuse-only passes (sky sampling) stand in for ambient light, which tints metals with their base
-            // color too; with the metal's own zero diffuse they would render black.
-            var lit_albedo = diffuse_albedo;
-            if (frame.flags & FLAG_NO_SPECULAR) != 0u {
-                lit_albedo = base_color;
-            }
-            var diffuse = lit_albedo * NdotL;
-            var specular = spec_tint * pow(NdotH, shininess) * specular_strength;
-            if ((frame.flags & FLAG_GGX) != 0u) && ((frame.flags & FLAG_NO_SPECULAR) == 0u) {
-                // Cook-Torrance GGX with height-correlated Smith visibility and Schlick Fresnel (glTF 2.0),
-                // plus Fdez-Agüera multi-scatter energy compensation.
-                let NdotV = max(dot(N, V), 1e-4);
-                let VdotH = max(dot(V, H), 0.0);
-                // The sun is a disc, not a point: a floor on the roughness keeps a mirror from a 1 px glint.
-                let a = max(roughness * roughness, 0.02);
-                let a2 = a * a;
-                let d_den = NdotH * NdotH * (a2 - 1.0) + 1.0;
-                let D = a2 / (PI * d_den * d_den);
-                let vis_smith = 0.5 / (NdotL * sqrt(NdotV * NdotV * (1.0 - a2) + a2) + NdotV * sqrt(NdotL * NdotL * (1.0 - a2) + a2) + 1e-5);
-                let f0 = mix(vec3<f32>(dielectric_f0), base_color, metalness);
-                let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - VdotH, 5.0);
-                let single = fresnel * (D * vis_smith * PI * NdotL);
-                let ab_dir = env_brdf_approx(roughness, NdotV);
-                let f_ms = multi_scatter_energy(f0, ab_dir);
-                specular = single + f_ms * NdotL;
-                diffuse = (vec3<f32>(1.0) - fresnel) * diffuse_albedo * NdotL;
-
-                if clearcoat > 0.0 {
-                    let ac = max(clearcoat_roughness * clearcoat_roughness, 0.02);
-                    let ac2 = ac * ac;
-                    let d_den_c = NdotH * NdotH * (ac2 - 1.0) + 1.0;
-                    let Dc = ac2 / (PI * d_den_c * d_den_c);
-                    let vis_c = 0.5 / (NdotL * sqrt(NdotV * NdotV * (1.0 - ac2) + ac2) + NdotV * sqrt(NdotL * NdotL * (1.0 - ac2) + ac2) + 1e-5);
-                    let Fc = vec3<f32>(0.04) + vec3<f32>(0.96) * pow(1.0 - VdotH, 5.0);
-                    let coat = clearcoat * Fc * (Dc * vis_c * PI * NdotL);
-                    diffuse = diffuse * (1.0 - clearcoat * Fc.x);
-                    specular = specular * (1.0 - clearcoat * Fc.x) + coat;
-                }
-            } else if (frame.flags & FLAG_NO_SPECULAR) != 0u {
-                specular = vec3<f32>(0.0);
-            }
-
             var vis = 1.0;
             if frame.shadow_params.w > 0.5 && (i + 1u) == u32(frame.shadow_params.w) {
                 vis = sample_shadow(in.world_position, N, L, in.clip_position.xy);
             }
-            result = result + (diffuse + specular) * light_color * vis;
+            result = result + shade_punctual(
+                N, V, L, light_color * vis,
+                diffuse_albedo, base_color, spec_tint, specular_strength, shininess,
+                roughness, metalness, dielectric_f0, clearcoat, clearcoat_roughness,
+            );
+        } else if light.light_type == LIGHT_POINT || light.light_type == LIGHT_SPOT {
+            let to_light = light.direction - in.world_position;
+            let distance = length(to_light);
+            if distance < 1e-5 {
+                continue;
+            }
+            let L = to_light / distance;
+            var atten = punctual_attenuation(distance, light.range);
+            if light.light_type == LIGHT_SPOT {
+                // Cone axis is the direction the light shines; compare to light → surface.
+                let to_surface = -L;
+                let cos_a = dot(to_surface, normalize(light.axis));
+                let inner = light.inner_cos;
+                let outer = light.outer_cos;
+                let spot = smoothstep(outer, inner, cos_a);
+                atten = atten * spot;
+            }
+            if atten <= 0.0 {
+                continue;
+            }
+            result = result + shade_punctual(
+                N, V, L, light_color * atten,
+                diffuse_albedo, base_color, spec_tint, specular_strength, shininess,
+                roughness, metalness, dielectric_f0, clearcoat, clearcoat_roughness,
+            );
         }
     }
 

@@ -67,7 +67,7 @@ func TestNewBoxGeometry_NormalsOutward(t *testing.T) {
 	verts := box.Vertices()
 
 	for i := 0; i < box.VertexCount(); i++ {
-		base := i * 12
+		base := i * 16
 		px, py, pz := verts[base], verts[base+1], verts[base+2]
 		nx, ny, nz := verts[base+3], verts[base+4], verts[base+5]
 
@@ -132,7 +132,7 @@ func TestNewSphereGeometry_Radius(t *testing.T) {
 	// All vertices should be at the specified radius from origin.
 	verts := s.Vertices()
 	for i := 0; i < s.VertexCount(); i++ {
-		base := i * 12
+		base := i * 16
 		px, py, pz := verts[base], verts[base+1], verts[base+2]
 		dist := float32(math.Sqrt(float64(px*px + py*py + pz*pz)))
 		if !approxF(dist, radius) {
@@ -159,7 +159,7 @@ func TestNewSphereGeometry_NormalsOutward(t *testing.T) {
 	verts := s.Vertices()
 
 	for i := 0; i < s.VertexCount(); i++ {
-		base := i * 12
+		base := i * 16
 		px, py, pz := verts[base], verts[base+1], verts[base+2]
 		nx, ny, nz := verts[base+3], verts[base+4], verts[base+5]
 
@@ -226,7 +226,7 @@ func TestNewPlaneGeometry_NormalUpY(t *testing.T) {
 	verts := p.Vertices()
 
 	for i := 0; i < p.VertexCount(); i++ {
-		base := i * 12
+		base := i * 16
 		nx, ny, nz := verts[base+3], verts[base+4], verts[base+5]
 		if !approxF(nx, 0) || !approxF(ny, 1) || !approxF(nz, 0) {
 			t.Errorf("vertex %d: expected normal (0,1,0), got (%f,%f,%f)", i, nx, ny, nz)
@@ -259,12 +259,12 @@ func TestNewBufferGeometry_Empty(t *testing.T) {
 }
 
 func TestNewBufferGeometry_CustomData(t *testing.T) {
-	// Create a single triangle: 3 vertices * 12 floats (tangent filled by NewBufferGeometry).
+	// Create a single triangle: 3 vertices * 16 floats (tangent filled by NewBufferGeometry).
 	verts := []float32{
 		// position       normal        uv      tangent
-		0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0,
-		0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0,
+		0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+		1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+		0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1,
 	}
 	indices := []uint32{0, 1, 2}
 
@@ -288,11 +288,11 @@ func TestNewBufferGeometry_CustomData(t *testing.T) {
 func TestStandardVertexLayout(t *testing.T) {
 	layout := StandardVertexLayout()
 
-	if layout.Stride != 48 {
-		t.Errorf("expected stride 48, got %d", layout.Stride)
+	if layout.Stride != 64 {
+		t.Errorf("expected stride 64, got %d", layout.Stride)
 	}
-	if len(layout.Attributes) != 4 {
-		t.Fatalf("expected 4 attributes, got %d", len(layout.Attributes))
+	if len(layout.Attributes) != 5 {
+		t.Fatalf("expected 5 attributes, got %d", len(layout.Attributes))
 	}
 
 	tests := []struct {
@@ -304,6 +304,7 @@ func TestStandardVertexLayout(t *testing.T) {
 		{"normal", 12, 3},
 		{"uv", 24, 2},
 		{"tangent", 32, 4},
+		{"color", 48, 4},
 	}
 
 	for i, tc := range tests {
@@ -330,7 +331,7 @@ func TestComputeAABB_Empty(t *testing.T) {
 }
 
 func TestComputeAABB_SingleVertex(t *testing.T) {
-	verts := []float32{1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	verts := []float32{1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1}
 	aabb := computeAABB(verts)
 
 	if !approxF(aabb.Min.X, 1) || !approxF(aabb.Min.Y, 2) || !approxF(aabb.Min.Z, 3) {
