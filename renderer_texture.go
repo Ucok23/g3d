@@ -247,4 +247,80 @@ func (r *Renderer) releaseTextures() {
 	r.defaultTexture = nil
 	r.defaultNormalTexture.release()
 	r.defaultNormalTexture = nil
+	r.releaseEnvironmentTextures()
+}
+
+// releaseEnvironmentTextures frees GPU uploads of the IBL probe (not the CPU Environment).
+func (r *Renderer) releaseEnvironmentTextures() {
+	r.envSpecularGPU.release()
+	r.envSpecularGPU = nil
+	r.envIrradianceGPU.release()
+	r.envIrradianceGPU = nil
+	r.envDummyGPU.release()
+	r.envDummyGPU = nil
+}
+
+// environmentTextures returns GPU specular + irradiance probes for the frame bind group.
+// When no Environment is set, both slots bind a 1x1 black dummy (shader uses analytic softbox).
+func (r *Renderer) environmentTextures(device *wgpu.Device, queue *wgpu.Queue) (spec, irr *gpuTexture, err error) {
+	if r.env == nil {
+		dummy, err := r.envDummyTexture(device, queue)
+		if err != nil {
+			return nil, nil, err
+		}
+		return dummy, dummy, nil
+	}
+	if r.envSpecularGPU == nil {
+		g, err := uploadTexture(device, queue, &textureUpload{
+			label:     "g3d_env_specular",
+			format:    gputypes.TextureFormatRGBA8Unorm, // linear radiance in 0..1
+			width:     r.env.specularW,
+			height:    r.env.specularH,
+			levels:    r.env.specularLevels,
+			wrapU:     WrapRepeat,
+			wrapV:     WrapClamp,
+			mag:       FilterLinear,
+			min:       FilterLinear,
+			mipFilter: FilterLinear,
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("upload env specular: %w", err)
+		}
+		r.envSpecularGPU = g
+	}
+	if r.envIrradianceGPU == nil {
+		g, err := uploadTexture(device, queue, &textureUpload{
+			label:     "g3d_env_irradiance",
+			format:    gputypes.TextureFormatRGBA8Unorm,
+			width:     r.env.irradianceW,
+			height:    r.env.irradianceH,
+			levels:    [][]byte{r.env.irradiance},
+			wrapU:     WrapRepeat,
+			wrapV:     WrapClamp,
+			mag:       FilterLinear,
+			min:       FilterLinear,
+			mipFilter: FilterNearest,
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("upload env irradiance: %w", err)
+		}
+		r.envIrradianceGPU = g
+	}
+	return r.envSpecularGPU, r.envIrradianceGPU, nil
+}
+
+func (r *Renderer) envDummyTexture(device *wgpu.Device, queue *wgpu.Queue) (*gpuTexture, error) {
+	if r.envDummyGPU != nil {
+		return r.envDummyGPU, nil
+	}
+	g, err := uploadTexture(device, queue, &textureUpload{
+		label: "g3d_env_dummy", format: gputypes.TextureFormatRGBA8Unorm, width: 1, height: 1,
+		levels: [][]byte{{0, 0, 0, 255}},
+		wrapU:  WrapClamp, wrapV: WrapClamp, mag: FilterLinear, min: FilterLinear, mipFilter: FilterNearest,
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.envDummyGPU = g
+	return g, nil
 }

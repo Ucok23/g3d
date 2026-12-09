@@ -14,7 +14,8 @@
 // and scale), the metallic-roughness factors, emissive factor, alpha mode, double-sided
 // materials, the base color texture (PNG and JPEG images from a buffer view, a data URI or a file, with the
 // wrapping and filtering of its sampler, any set of texture coordinates, and KHR_texture_transform), and the
-// KHR_materials_unlit, KHR_materials_emissive_strength and KHR_mesh_quantization extensions.
+// KHR_materials_unlit, KHR_materials_emissive_strength, KHR_materials_clearcoat (factor + roughness),
+// KHR_materials_transmission (factor), KHR_materials_ior and KHR_mesh_quantization extensions.
 //
 // glTF colors are linear; g3d colors are sRGB. The loader converts the factors, and the base color texture is
 // an sRGB texture, so with Renderer.SetColorManagement(g3d.ColorManagementSRGB) the result is what glTF specifies.

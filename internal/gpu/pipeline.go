@@ -74,10 +74,10 @@ func (c *PipelineCache) createPipeline(key PipelineKey) (*PipelineBundle, error)
 
 	// Determine material uniform size from shader ID.
 	// basic.wgsl MaterialUniforms = 16 bytes (vec4 color).
-	// standard.wgsl MaterialUniforms = 64 bytes (vec4 color + 4 scalars + vec4 emissive/occ + vec4 normalScale).
+	// standard.wgsl MaterialUniforms = 80 bytes (color + scalars + emissive/occ + clearcoat pack + ior).
 	materialUniformSize := uint64(16)
 	if key.ShaderID == ShaderStandard {
-		materialUniformSize = 64
+		materialUniformSize = 80
 	}
 
 	// Group 0: per-frame uniforms (FrameUniforms, 336 bytes).
@@ -103,6 +103,33 @@ func (c *PipelineCache) createPipeline(key PipelineKey) (*PipelineBundle, error)
 				Binding:    2,
 				Visibility: gputypes.ShaderStageFragment,
 				Sampler:    &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeComparison},
+			},
+			// Specular env probe (latlong + roughness mips) and irradiance latlong.
+			gputypes.BindGroupLayoutEntry{
+				Binding:    3,
+				Visibility: gputypes.ShaderStageFragment,
+				Texture: &gputypes.TextureBindingLayout{
+					SampleType:    gputypes.TextureSampleTypeFloat,
+					ViewDimension: gputypes.TextureViewDimension2D,
+				},
+			},
+			gputypes.BindGroupLayoutEntry{
+				Binding:    4,
+				Visibility: gputypes.ShaderStageFragment,
+				Sampler:    &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering},
+			},
+			gputypes.BindGroupLayoutEntry{
+				Binding:    5,
+				Visibility: gputypes.ShaderStageFragment,
+				Texture: &gputypes.TextureBindingLayout{
+					SampleType:    gputypes.TextureSampleTypeFloat,
+					ViewDimension: gputypes.TextureViewDimension2D,
+				},
+			},
+			gputypes.BindGroupLayoutEntry{
+				Binding:    6,
+				Visibility: gputypes.ShaderStageFragment,
+				Sampler:    &gputypes.SamplerBindingLayout{Type: gputypes.SamplerBindingTypeFiltering},
 			},
 		)
 	}

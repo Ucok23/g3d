@@ -650,7 +650,69 @@ func (l *loader) convertMaterial(m *material, slot *mapSlot) g3d.Material {
 	if normTex, normScale := l.resolveNormalInfo(m.NormalTexture); normTex != nil {
 		opts = append(opts, g3d.WithNormalMap(normTex), g3d.WithNormalScale(normScale))
 	}
+	if cc, ccr, ok := clearcoatFactors(m); ok {
+		opts = append(opts, g3d.WithClearcoat(cc), g3d.WithClearcoatRoughness(ccr))
+	}
+	if tr, ok := transmissionFactor(m); ok {
+		opts = append(opts, g3d.WithTransmission(tr))
+	}
+	if ior, ok := iorFactor(m); ok {
+		opts = append(opts, g3d.WithIOR(ior))
+	}
 	return g3d.NewStandardMaterial(opts...)
+}
+
+// clearcoatFactors reads KHR_materials_clearcoat (factor + roughness; textures ignored).
+func clearcoatFactors(m *material) (clearcoat, roughness float32, ok bool) {
+	raw, found := m.Extensions["KHR_materials_clearcoat"]
+	if !found {
+		return 0, 0, false
+	}
+	var e struct {
+		ClearcoatFactor          *float64 `json:"clearcoatFactor"`
+		ClearcoatRoughnessFactor *float64 `json:"clearcoatRoughnessFactor"`
+	}
+	if json.Unmarshal(raw, &e) != nil {
+		return 0, 0, false
+	}
+	cc, ccr := float32(0), float32(0)
+	if e.ClearcoatFactor != nil {
+		cc = float32(*e.ClearcoatFactor)
+	}
+	if e.ClearcoatRoughnessFactor != nil {
+		ccr = float32(*e.ClearcoatRoughnessFactor)
+	}
+	return cc, ccr, true
+}
+
+// transmissionFactor reads KHR_materials_transmission (texture ignored).
+func transmissionFactor(m *material) (float32, bool) {
+	raw, found := m.Extensions["KHR_materials_transmission"]
+	if !found {
+		return 0, false
+	}
+	var e struct {
+		TransmissionFactor *float64 `json:"transmissionFactor"`
+	}
+	if json.Unmarshal(raw, &e) != nil || e.TransmissionFactor == nil {
+		return 0, false
+	}
+	return float32(*e.TransmissionFactor), true
+}
+
+// iorFactor reads KHR_materials_ior.
+func iorFactor(m *material) (float32, bool) {
+	raw, found := m.Extensions["KHR_materials_ior"]
+	if !found {
+		return 0, false
+	}
+	var e struct {
+		IOR *float64 `json:"ior"`
+	}
+	if json.Unmarshal(raw, &e) != nil || e.IOR == nil {
+		return 0, false
+	}
+	return float32(*e.IOR), true
 }
 
 // emissiveStrength is the multiplier of KHR_materials_emissive_strength, 1 without it.

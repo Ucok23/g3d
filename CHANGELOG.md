@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Mesh tangents** — standard vertex layout is now `position+normal+uv+tangent` (48 bytes). glTF `TANGENT` is loaded when present; otherwise tangents are generated from UVs (`geom.GenerateTangents`). Normal maps prefer mesh TBN and fall back to the cotangent frame.
 - **Studio softbox IBL (GGX)** — analytic RoomEnvironment-class radiance (wall/ceiling + key/fill/rim softboxes) for the ambient GGX path, still combined with `SetGroundRadiance` for the lower hemisphere.
+- **Environment probes (PMREM-class)** — `NewEnvironmentFromLatLong` / `NewStudioEnvironment` convert equirectangular plates through cube-face GGX convolution into a specular latlong with roughness mips plus an irradiance map; `Renderer.SetEnvironment` binds look HDRIs into the GGX ambient path (analytic softbox remains the fallback).
+- **Multi-scatter GGX** — Fdez-Agüera energy compensation on ambient split-sum and directional Cook-Torrance lobes.
+- **KHR_materials_clearcoat / transmission / ior** — `WithClearcoat`, `WithClearcoatRoughness`, `WithTransmission`, `WithIOR` on `StandardMaterial`, loaded from glTF extensions; clearcoat is a second specular lobe, transmission is a single-layer env refraction approx.
 
 ### Changed
 - **deps:** wgpu v0.34.9 → v0.34.14, gpucontext v0.31.3 → v0.32.0, indirect naga v0.21.4 → v0.21.10. wgpu v0.34.11 compiles for 32-bit again, so CI gains a `linux/386` build leg; it is build-only because goffi v0.6.8 has no 386 syscall implementation, which g3d's tests reach through wgpu's software backend. wgpu v0.34.13 carries naga v0.21.10 with Metal/MSL shader fixes and changes no wgpu code; g3d's two WGSL shaders compile to the same output as before on every target (SPIR-V, MSL, HLSL, GLSL 330/ES300 per entry point, DXIL). wgpu v0.34.14 registers the platform hardware backends by default and adds the `wgputest` test seam; g3d's rendering behaviour is unchanged

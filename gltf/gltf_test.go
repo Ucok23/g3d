@@ -288,6 +288,22 @@ func TestUnlitMaterialIsBasic(t *testing.T) {
 	}
 }
 
+func TestClearcoatTransmissionIORExtensions(t *testing.T) {
+	mats := `"materials":[{"pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0.2},
+	  "extensions":{
+	    "KHR_materials_clearcoat":{"clearcoatFactor":0.8,"clearcoatRoughnessFactor":0.15},
+	    "KHR_materials_transmission":{"transmissionFactor":0.6},
+	    "KHR_materials_ior":{"ior":1.33}
+	  }}],`
+	mat := firstMesh(&mustParse(t, triangleGLB("", `,"material":0`, mats)).Root.Node).Material().(*g3d.StandardMaterial)
+	if !near(mat.Clearcoat(), 0.8) || !near(mat.ClearcoatRoughness(), 0.15) {
+		t.Errorf("clearcoat = %v / %v", mat.Clearcoat(), mat.ClearcoatRoughness())
+	}
+	if !near(mat.Transmission(), 0.6) || !near(mat.IOR(), 1.33) {
+		t.Errorf("transmission/ior = %v / %v", mat.Transmission(), mat.IOR())
+	}
+}
+
 func TestMaterialsAreSharedBetweenPrimitives(t *testing.T) {
 	js := `{"asset":{"version":"2.0"},"scenes":[{"nodes":[0,1]}],"nodes":[{"mesh":0},{"mesh":0}],
 	"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],"materials":[{}],

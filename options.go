@@ -161,6 +161,69 @@ func (o normalScaleOption) applyStandard(m *StandardMaterial) { m.normalScale = 
 // WithNormalScale sets the XY perturbation strength of the normal map (default 1.0).
 func WithNormalScale(v float32) MaterialOption { return normalScaleOption{v} }
 
+type clearcoatOption struct{ v float32 }
+
+func (o clearcoatOption) applyBasic(*BasicMaterial) {}
+func (o clearcoatOption) applyStandard(m *StandardMaterial) {
+	m.clearcoat = o.v
+	if m.clearcoat < 0 {
+		m.clearcoat = 0
+	}
+	if m.clearcoat > 1 {
+		m.clearcoat = 1
+	}
+}
+
+// WithClearcoat sets the clearcoat layer strength in [0, 1] (KHR_materials_clearcoat).
+func WithClearcoat(v float32) MaterialOption { return clearcoatOption{v} }
+
+type clearcoatRoughnessOption struct{ v float32 }
+
+func (o clearcoatRoughnessOption) applyBasic(*BasicMaterial) {}
+func (o clearcoatRoughnessOption) applyStandard(m *StandardMaterial) {
+	m.clearcoatRoughness = o.v
+	if m.clearcoatRoughness < 0 {
+		m.clearcoatRoughness = 0
+	}
+	if m.clearcoatRoughness > 1 {
+		m.clearcoatRoughness = 1
+	}
+}
+
+// WithClearcoatRoughness sets the clearcoat roughness in [0, 1].
+func WithClearcoatRoughness(v float32) MaterialOption { return clearcoatRoughnessOption{v} }
+
+type transmissionOption struct{ v float32 }
+
+func (o transmissionOption) applyBasic(*BasicMaterial) {}
+func (o transmissionOption) applyStandard(m *StandardMaterial) {
+	m.transmission = o.v
+	if m.transmission < 0 {
+		m.transmission = 0
+	}
+	if m.transmission > 1 {
+		m.transmission = 1
+	}
+}
+
+// WithTransmission sets dielectric transmission in [0, 1] (KHR_materials_transmission).
+// The GGX path approximates transmission with a single env-refraction sample.
+func WithTransmission(v float32) MaterialOption { return transmissionOption{v} }
+
+type iorOption struct{ v float32 }
+
+func (o iorOption) applyBasic(*BasicMaterial) {}
+func (o iorOption) applyStandard(m *StandardMaterial) {
+	m.ior = o.v
+	if m.ior < 1 {
+		m.ior = 1
+	}
+}
+
+// WithIOR sets the index of refraction (KHR_materials_ior, default 1.5). Used for
+// Fresnel F0 on dielectrics and for transmission refraction.
+func WithIOR(v float32) MaterialOption { return iorOption{v} }
+
 // pbrMapped is implemented by StandardMaterial to expose auxiliary PBR textures.
 type pbrMapped interface {
 	MetallicRoughnessMap() *Texture

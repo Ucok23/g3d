@@ -27,7 +27,7 @@ struct FrameUniforms {
     light_count: u32,                   //   4 bytes (offset 208)
     flags: u32,                         //   4 bytes (offset 212) — FLAG_MANAGED | FLAG_ENCODE_OUTPUT | FLAG_TONEMAP_*
     exposure: f32,                      //   4 bytes (offset 216) — tone-mapping exposure multiplier
-    _pad2: u32,                         //   4 bytes (offset 220)
+    env_intensity: f32,                 //   4 bytes (offset 220) — Environment probe scale
     light_view_projection: mat4x4<f32>, //  64 bytes (offset 224) — directional shadow matrix
     shadow_params: vec4<f32>,           //  16 bytes (offset 288) — x=depthBias, y=normalBias, z=texelSize, w=lightIdx+1
     shadow_soft: vec4<f32>,             //  16 bytes (offset 304) — x=mapWorldWidth, y=depthRangeWorld, z=softness tan(angular radius), w=mapWorldHeight
@@ -46,14 +46,19 @@ struct MaterialUniforms {
     alpha_cutoff: f32,               //  4 bytes (offset 24)
     double_sided: f32,               //  4 bytes (offset 28) — 1.0 when the material is double-sided, else 0.0
     emissive: vec4<f32>,             // 16 bytes (offset 32) — RGB emissive + occlusion_strength (w)
-    extra: vec4<f32>,                // 16 bytes (offset 48) — x=normal_scale
-};                                   // Total: 64 bytes, 16-byte aligned
+    extra: vec4<f32>,                // 16 bytes (offset 48) — x=normal_scale, y=clearcoat, z=clearcoat_roughness, w=transmission
+    finish: vec4<f32>,               // 16 bytes (offset 64) — x=ior
+};                                   // Total: 80 bytes, 16-byte aligned
 
 // --- Bind groups ---
 
 @group(0) @binding(0) var<uniform> frame: FrameUniforms;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
+@group(0) @binding(3) var env_specular: texture_2d<f32>;
+@group(0) @binding(4) var env_specular_sampler: sampler;
+@group(0) @binding(5) var env_irradiance: texture_2d<f32>;
+@group(0) @binding(6) var env_irradiance_sampler: sampler;
 @group(1) @binding(0) var<uniform> object: ObjectUniforms;
 @group(1) @binding(1) var<uniform> material: MaterialUniforms;
 @group(1) @binding(2) var color_map: texture_2d<f32>;
@@ -127,6 +132,7 @@ const FLAG_TONEMAP_ACES: u32 = 8u;
 const FLAG_NO_EMISSIVE: u32 = 16u;
 const FLAG_NO_SPECULAR: u32 = 32u;
 const FLAG_GGX: u32 = 64u;
+const FLAG_ENV_MAP: u32 = 128u;
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     let v = max(c, vec3<f32>(0.0));
@@ -193,6 +199,48 @@ fn studio_irradiance(N: vec3<f32>, strength: vec3<f32>, gnd: vec3<f32>) -> vec3<
     let side = studio_radiance(normalize(N + vec3<f32>(0.0, 0.35, 0.0)), strength);
     let skyish = 0.65 * up + 0.35 * side;
     return mix(gnd, skyish, 0.5 + 0.5 * N.y);
+}
+
+// Equirectangular UV for a unit direction (v=0 at +Y).
+fn dir_to_latlong_uv(dir: vec3<f32>) -> vec2<f32> {
+    let d = normalize(dir);
+    var u = atan2(d.x, d.z) / (2.0 * PI);
+    if u < 0.0 {
+        u = u + 1.0;
+    }
+    let v = acos(clamp(d.y, -1.0, 1.0)) / PI;
+    return vec2<f32>(u, v);
+}
+
+fn sample_env_specular(dir: vec3<f32>, roughness: f32, strength: vec3<f32>) -> vec3<f32> {
+    let uv = dir_to_latlong_uv(dir);
+    let levels = f32(textureNumLevels(env_specular));
+    let lod = clamp(roughness, 0.0, 1.0) * max(levels - 1.0, 0.0);
+    return textureSampleLevel(env_specular, env_specular_sampler, uv, lod).rgb * strength * frame.env_intensity;
+}
+
+fn sample_env_irradiance(dir: vec3<f32>, strength: vec3<f32>, gnd: vec3<f32>) -> vec3<f32> {
+    let uv = dir_to_latlong_uv(dir);
+    var irr = textureSample(env_irradiance, env_irradiance_sampler, uv).rgb * strength * frame.env_intensity;
+    if frame.ground.w > 0.5 {
+        irr = mix(gnd, irr, 0.5 + 0.5 * dir.y);
+    }
+    return irr;
+}
+
+// Dielectric F0 from IOR (glTF / Khronos).
+fn f0_from_ior(ior: f32) -> f32 {
+    let r = (ior - 1.0) / (ior + 1.0);
+    return r * r;
+}
+
+// Fdez-Agüera multi-scatter energy compensation for the split-sum env BRDF.
+fn multi_scatter_energy(f0: vec3<f32>, ab: vec2<f32>) -> vec3<f32> {
+    let ess = ab.x + ab.y;
+    let ems = 1.0 - ess;
+    let f_avg = f0 + (vec3<f32>(1.0) - f0) / 21.0;
+    let fss_ess = f0 * ab.x + vec3<f32>(ab.y);
+    return fss_ess * f_avg / max(vec3<f32>(1.0) - ems * f_avg, vec3<f32>(1e-4)) * ems;
 }
 
 // Perturb surface normal N using a tangent-space normal map (OpenGL/glTF convention:
@@ -392,6 +440,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let roughness = clamp(material.roughness * mr_sample.g, 0.0, 1.0);
     let metalness = clamp(material.metalness * mr_sample.b, 0.0, 1.0);
     let ao = 1.0 + material.emissive.w * (occ_sample.r - 1.0);
+    let clearcoat = clamp(material.extra.y, 0.0, 1.0);
+    let clearcoat_roughness = clamp(material.extra.z, 0.0, 1.0);
+    let transmission = clamp(material.extra.w, 0.0, 1.0) * (1.0 - metalness);
+    var ior = material.finish.x;
+    if ior < 1.0 {
+        ior = 1.5;
+    }
+    let dielectric_f0 = f0_from_ior(ior);
 
     var result = vec3<f32>(0.0, 0.0, 0.0);
 
@@ -399,7 +455,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let shininess = mix(256.0, 2.0, roughness);
     // Specular intensity & tint: dielectrics (metalness=0) keep earlier Blinn-Phong
     // behavior; metals attenuate diffuse and tint specular with base_color.
-    let diffuse_albedo = base_color * (1.0 - metalness);
+    let diffuse_albedo = base_color * (1.0 - metalness) * (1.0 - transmission);
     let spec_tint = mix(vec3<f32>(1.0), base_color, metalness);
     let specular_strength = (1.0 - roughness) * mix(0.5, 1.0, metalness);
 
@@ -410,26 +466,65 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         if light.light_type == LIGHT_AMBIENT {
             if (frame.flags & FLAG_GGX) != 0u && (frame.flags & FLAG_NO_SPECULAR) == 0u {
-                // Studio softbox environment (PMREM-class analytic) + split-sum specular BRDF,
-                // with optional ground-hemisphere bounce under the product.
+                // Env probe (latlong + roughness mips) or analytic softbox + split-sum BRDF,
+                // with multi-scatter energy compensation and optional clearcoat / transmission.
                 let nov = max(dot(N, V), 1e-4);
-                let f0 = mix(vec3<f32>(0.04), base_color, metalness);
+                let f0 = mix(vec3<f32>(dielectric_f0), base_color, metalness);
                 let ab = env_brdf_approx(roughness, nov);
-                let f_r = f0 * ab.x + vec3<f32>(ab.y);
-                let kd = (vec3<f32>(1.0) - f_r) * (1.0 - metalness);
+                let f_ss = f0 * ab.x + vec3<f32>(ab.y);
+                let f_ms = multi_scatter_energy(f0, ab);
+                let f_r = f_ss + f_ms;
+                let kd = (vec3<f32>(1.0) - f_ss) * (1.0 - metalness) * (1.0 - transmission);
                 var gnd = light_color;
                 if frame.ground.w > 0.5 {
                     gnd = frame.ground.rgb;
                 }
-                let irradiance = studio_irradiance(N, light_color, gnd);
+                var irradiance: vec3<f32>;
+                var reflected: vec3<f32>;
                 let R = reflect(-V, N);
-                // Roughness blurs the specular probe by mixing toward irradiance.
-                let sharp = studio_radiance(R, light_color);
-                let reflected = mix(sharp, irradiance, roughness * roughness);
+                if (frame.flags & FLAG_ENV_MAP) != 0u {
+                    irradiance = sample_env_irradiance(N, light_color, gnd);
+                    reflected = sample_env_specular(R, roughness, light_color);
+                } else {
+                    irradiance = studio_irradiance(N, light_color, gnd);
+                    let sharp = studio_radiance(R, light_color);
+                    reflected = mix(sharp, irradiance, roughness * roughness);
+                }
                 // Below-horizon reflections pick up the ground bounce.
                 let below = smoothstep(0.15, -0.25, R.y);
                 let reflected2 = mix(reflected, gnd, below * (1.0 - 0.5 * roughness));
-                result = result + (kd * base_color * irradiance + f_r * reflected2) * ao;
+                var ambient = (kd * base_color * irradiance + f_r * reflected2) * ao;
+
+                // Transmission: sample env along the refracted ray (single-layer approx).
+                if transmission > 0.0 {
+                    let eta = 1.0 / ior;
+                    let refr = refract(-V, N, eta);
+                    var transmitted: vec3<f32>;
+                    if dot(refr, refr) > 1e-6 {
+                        if (frame.flags & FLAG_ENV_MAP) != 0u {
+                            transmitted = sample_env_specular(refr, roughness, light_color);
+                        } else {
+                            transmitted = studio_radiance(normalize(refr), light_color);
+                        }
+                    } else {
+                        transmitted = reflected2;
+                    }
+                    ambient = ambient + base_color * transmitted * transmission * (vec3<f32>(1.0) - f_ss) * ao;
+                }
+
+                // Clearcoat: second specular lobe (F0≈0.04) attenuating the base layer.
+                if clearcoat > 0.0 {
+                    let ab_cc = env_brdf_approx(clearcoat_roughness, nov);
+                    let fcc = vec3<f32>(0.04) * ab_cc.x + vec3<f32>(ab_cc.y);
+                    var cc_refl: vec3<f32>;
+                    if (frame.flags & FLAG_ENV_MAP) != 0u {
+                        cc_refl = sample_env_specular(R, clearcoat_roughness, light_color);
+                    } else {
+                        cc_refl = studio_radiance(R, light_color);
+                    }
+                    ambient = ambient * (1.0 - clearcoat * fcc.x) + clearcoat * fcc * cc_refl * ao;
+                }
+                result = result + ambient;
             } else {
                 // Ambient: uniform illumination modulated by ambient occlusion.
                 result = result + base_color * light_color * ao;
@@ -451,8 +546,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             var diffuse = lit_albedo * NdotL;
             var specular = spec_tint * pow(NdotH, shininess) * specular_strength;
             if ((frame.flags & FLAG_GGX) != 0u) && ((frame.flags & FLAG_NO_SPECULAR) == 0u) {
-                // Cook-Torrance GGX with height-correlated Smith visibility and Schlick Fresnel (glTF 2.0).
-                // Light intensity is irradiance / pi in this renderer, so the specular lobe carries a pi.
+                // Cook-Torrance GGX with height-correlated Smith visibility and Schlick Fresnel (glTF 2.0),
+                // plus Fdez-Agüera multi-scatter energy compensation.
                 let NdotV = max(dot(N, V), 1e-4);
                 let VdotH = max(dot(V, H), 0.0);
                 // The sun is a disc, not a point: a floor on the roughness keeps a mirror from a 1 px glint.
@@ -461,10 +556,25 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 let d_den = NdotH * NdotH * (a2 - 1.0) + 1.0;
                 let D = a2 / (PI * d_den * d_den);
                 let vis_smith = 0.5 / (NdotL * sqrt(NdotV * NdotV * (1.0 - a2) + a2) + NdotV * sqrt(NdotL * NdotL * (1.0 - a2) + a2) + 1e-5);
-                let f0 = mix(vec3<f32>(0.04), base_color, metalness);
+                let f0 = mix(vec3<f32>(dielectric_f0), base_color, metalness);
                 let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - VdotH, 5.0);
-                specular = fresnel * (D * vis_smith * PI * NdotL);
+                let single = fresnel * (D * vis_smith * PI * NdotL);
+                let ab_dir = env_brdf_approx(roughness, NdotV);
+                let f_ms = multi_scatter_energy(f0, ab_dir);
+                specular = single + f_ms * NdotL;
                 diffuse = (vec3<f32>(1.0) - fresnel) * diffuse_albedo * NdotL;
+
+                if clearcoat > 0.0 {
+                    let ac = max(clearcoat_roughness * clearcoat_roughness, 0.02);
+                    let ac2 = ac * ac;
+                    let d_den_c = NdotH * NdotH * (ac2 - 1.0) + 1.0;
+                    let Dc = ac2 / (PI * d_den_c * d_den_c);
+                    let vis_c = 0.5 / (NdotL * sqrt(NdotV * NdotV * (1.0 - ac2) + ac2) + NdotV * sqrt(NdotL * NdotL * (1.0 - ac2) + ac2) + 1e-5);
+                    let Fc = vec3<f32>(0.04) + vec3<f32>(0.96) * pow(1.0 - VdotH, 5.0);
+                    let coat = clearcoat * Fc * (Dc * vis_c * PI * NdotL);
+                    diffuse = diffuse * (1.0 - clearcoat * Fc.x);
+                    specular = specular * (1.0 - clearcoat * Fc.x) + coat;
+                }
             } else if (frame.flags & FLAG_NO_SPECULAR) != 0u {
                 specular = vec3<f32>(0.0);
             }
