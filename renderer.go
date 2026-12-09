@@ -59,9 +59,10 @@ type Renderer struct {
 	objectBindGroups    []*wgpu.BindGroup // per-mesh bind group (group 1)
 
 	// Cached geometry GPU buffers keyed by Geometry pointer identity.
-	// Vertex/index data is static, so buffers are created on first use and
-	// reused until the renderer is released.
+	// Vertex/index data is created on first use. When a BufferGeometry bumps
+	// its Revision (CPU skinning / morph), vertices are re-uploaded via WriteBuffer.
 	geomVertBufs  map[Geometry]*wgpu.Buffer
+	geomVertRevs  map[Geometry]uint64
 	geomIdxBufs   map[Geometry]*wgpu.Buffer
 	geomIdxCounts map[Geometry]uint32
 
@@ -739,11 +740,36 @@ func (r *Renderer) ensureObjectPool(device *wgpu.Device, idx int) error {
 	return nil
 }
 
+// geometryRevision returns BufferGeometry.Revision when available.
+func geometryRevision(geom Geometry) uint64 {
+	if g, ok := geom.(*BufferGeometry); ok {
+		return g.Revision()
+	}
+	return 0
+}
+
 // ensureVertexBuffer returns a cached vertex buffer for the given geometry,
-// creating it with MappedAtCreation on first use. Geometry data is static,
-// so the buffer persists until the renderer is released.
+// creating it with MappedAtCreation on first use. When BufferGeometry.Revision
+// changes, vertex bytes are re-uploaded via WriteBuffer (CPU skinning path).
 func (r *Renderer) ensureVertexBuffer(device *wgpu.Device, geom Geometry) (*wgpu.Buffer, error) {
+	rev := geometryRevision(geom)
 	if buf, ok := r.geomVertBufs[geom]; ok {
+		if r.geomVertRevs[geom] == rev {
+			return buf, nil
+		}
+		verts := geom.Vertices()
+		size := uint64(len(verts)) * 4
+		if size == 0 {
+			return nil, fmt.Errorf("geometry has no vertices")
+		}
+		bytes := make([]byte, size)
+		for i, v := range verts {
+			binary.LittleEndian.PutUint32(bytes[i*4:], math.Float32bits(v))
+		}
+		if err := r.gpuState.Queue().WriteBuffer(buf, 0, bytes); err != nil {
+			return nil, fmt.Errorf("g3d: update vertex buffer: %w", err)
+		}
+		r.geomVertRevs[geom] = rev
 		return buf, nil
 	}
 
@@ -755,7 +781,11 @@ func (r *Renderer) ensureVertexBuffer(device *wgpu.Device, geom Geometry) (*wgpu
 	if r.geomVertBufs == nil {
 		r.geomVertBufs = make(map[Geometry]*wgpu.Buffer)
 	}
+	if r.geomVertRevs == nil {
+		r.geomVertRevs = make(map[Geometry]uint64)
+	}
 	r.geomVertBufs[geom] = buf
+	r.geomVertRevs[geom] = rev
 	return buf, nil
 }
 
@@ -843,6 +873,7 @@ func (r *Renderer) releasePersistentResources() {
 		buf.Release()
 	}
 	r.geomVertBufs = nil
+	r.geomVertRevs = nil
 
 	for _, buf := range r.geomIdxBufs {
 		buf.Release()

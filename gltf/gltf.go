@@ -28,6 +28,17 @@ type Model struct {
 	// Warnings lists what the asset uses that the loader skipped (textures, vertex colors, ...),
 	// each reason once.
 	Warnings []string
+
+	// Animations holds glTF animations (empty when the asset has none).
+	Animations []*Animation
+
+	// Runtime playback / skinning state (nil-safe; filled by the loader).
+	nodes   []*g3d.Node
+	skins   []*runtimeSkin
+	morphs  []*runtimeMorph
+	time    float64
+	playing int  // active animation index, or -1
+	loop    bool
 }
 
 // Option configures Load and Parse.
@@ -90,8 +101,9 @@ type loader struct {
 	images       map[int]image.Image     // decoded images by index
 	pixels       int64                   // pixels of the images decoded so far
 	bounds       bbox
-	gNodes       []*g3d.Node  // glTF node index → built g3d node (per scene build)
-	pendingSkins []pendingSkin
+	gNodes        []*g3d.Node // glTF node index → built g3d node (per scene build)
+	pendingSkins  []pendingSkin
+	pendingMorphs []pendingMorph
 }
 
 // warnf records a reason once.
@@ -111,7 +123,8 @@ var supportedExtensions = map[string]bool{
 	"KHR_materials_transmission":      true, // transmission factor (texture ignored for now)
 	"KHR_materials_ior":               true, // index of refraction
 	"KHR_mesh_quantization":           true, // integer attributes, handled by the accessor reader
-	"KHR_texture_transform":           true, // textures are not used yet, so there is nothing to transform
+	"KHR_texture_transform":           true, // baked into UVs
+	"KHR_lights_punctual":             true, // directional / point / spot into g3d lights
 }
 
 // check validates the asset version and the required extensions.

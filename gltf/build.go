@@ -215,17 +215,28 @@ func (l *loader) build() (*Model, error) {
 		l.bounds = bbox{}
 		l.gNodes = make([]*g3d.Node, len(d.Nodes))
 		l.pendingSkins = nil
+		l.pendingMorphs = nil
 		visiting := map[int]bool{}
 		for _, ni := range top {
 			if err := l.addNode(&root.Node, ni, identity(), visiting); err != nil {
 				return nil, err
 			}
 		}
-		l.applyPendingSkins()
-		m.Scenes = append(m.Scenes, root)
+		sceneModel := &Model{Root: root}
+		l.applyPendingMorphs(sceneModel)
+		l.applyPendingSkins(sceneModel)
+		l.buildAnimations(sceneModel)
 		if si == def {
-			m.Root, m.Bounds = root, l.bounds.aabb()
+			m.Root = root
+			m.Bounds = l.bounds.aabb()
+			m.Animations = sceneModel.Animations
+			m.nodes = sceneModel.nodes
+			m.skins = sceneModel.skins
+			m.morphs = sceneModel.morphs
+			m.playing = -1
+			m.loop = true
 		}
+		m.Scenes = append(m.Scenes, root)
 	}
 	m.Warnings = l.warnings
 	return m, nil
@@ -249,16 +260,12 @@ func (l *loader) addNode(parent *g3d.Node, ni int, parentWorld mat4, visiting ma
 		return fmt.Errorf("gltf: node %d: %w", ni, err)
 	}
 	world := parentWorld.mul(loc)
-	gn := g3d.NewNode()
 	name := n.Name
 	if name == "" {
 		name = fmt.Sprintf("node%d", ni)
 	}
-	gn.SetName(name)
 	t, q, s := decompose(loc)
-	gn.SetPosition(g3d.Vec3{X: float32(t[0]), Y: float32(t[1]), Z: float32(t[2])})
-	gn.SetRotation(g3d.Quat{X: float32(q[0]), Y: float32(q[1]), Z: float32(q[2]), W: float32(q[3])}.ToEuler())
-	gn.SetScale(g3d.Vec3{X: float32(s[0]), Y: float32(s[1]), Z: float32(s[2])})
+	gn := l.newSceneNode(n, name, t, q, s)
 	parent.Add(gn)
 	l.gNodes[ni] = gn
 	if n.Mesh != nil {
@@ -319,6 +326,12 @@ func (l *loader) addMesh(gn *g3d.Node, mi int, world mat4, skinIdx int) error {
 			mesh.MeshNode().SetName(msh.Name)
 		}
 		gn.Add(mesh.MeshNode())
+		// Fill meshNode on any morph pending that points at this geometry.
+		for i := range l.pendingMorphs {
+			if l.pendingMorphs[i].geom == geom && l.pendingMorphs[i].meshNode == nil {
+				l.pendingMorphs[i].meshNode = gn
+			}
+		}
 	}
 	return nil
 }
@@ -484,6 +497,17 @@ func (l *loader) buildGeometry(msh *mesh, pi int, flip bool, uv uvSpec) (*g3d.Bu
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// Capture unmorphed interleaved verts when targets exist (runtime weight animation).
+	var morphBase []float32
+	var morphDeltas []morphDelta
+	targets, _ := parseMorphTargets(p.Targets)
+	if len(targets) > 0 && a.norm != nil {
+		morphBase = smoothVertices(a)
+		morphDeltas, err = l.loadMorphDeltas(a, targets)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	if err := l.applyMorphDeltas(&a, p, msh.Weights); err != nil {
 		return nil, nil, nil, err
 	}
@@ -500,11 +524,24 @@ func (l *loader) buildGeometry(msh *mesh, pi int, flip bool, uv uvSpec) (*g3d.Bu
 			tris[i+1], tris[i+2] = tris[i+2], tris[i+1]
 		}
 	}
+	var g *g3d.BufferGeometry
 	if a.norm != nil {
-		return g3d.NewBufferGeometry(smoothVertices(a), tris), a.joints, a.weights, nil
+		g = g3d.NewBufferGeometry(smoothVertices(a), tris)
+	} else {
+		verts, out := flatVertices(a, tris)
+		g = g3d.NewBufferGeometry(verts, out)
 	}
-	verts, out := flatVertices(a, tris)
-	return g3d.NewBufferGeometry(verts, out), a.joints, a.weights, nil
+	if morphBase != nil {
+		w := make([]float64, len(targets))
+		copy(w, msh.Weights)
+		l.pendingMorphs = append(l.pendingMorphs, pendingMorph{
+			geom:    g,
+			base:    morphBase,
+			deltas:  morphDeltas,
+			weights: w,
+		})
+	}
+	return g, a.joints, a.weights, nil
 }
 
 // colorAt returns the vertex color of element i (opaque white when COLOR_0 is absent).
