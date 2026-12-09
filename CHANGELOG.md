@@ -8,9 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **glTF runtime animation** — `Model.Play` / `Advance` / `SetTime` sample translation/rotation/scale/weights (LINEAR/STEP/CUBICSPLINE); morph + CPU skins refresh each tick.
+- **KHR_lights_punctual** — directional/point/spot lights from the extension become g3d light nodes.
+- **CPU skinning + GPU re-upload** — bind-pose rest data re-skinned on `Advance`; `BufferGeometry.Revision` triggers renderer `WriteBuffer`. WGSL joint-palette skinning not implemented yet.
 - **Vertex colors** — standard layout is now `position+normal+uv+tangent+color` (64 bytes). glTF `COLOR_0` modulates material base color in Standard/Basic WGSL paths.
 - **Point and spot lights** — `NewPointLight` / `NewSpotLight` with range and spot cone angles; packed into an expanded 64-byte light uniform and shaded in the standard WGSL path (wgpu software + GPU).
-- **glTF skins / morph (static bake)** — morph targets applied at load with `mesh.weights`; skins applied in the file rest/bind pose via `JOINTS_0`/`WEIGHTS_0` + inverse bind matrices. Runtime animation samplers are not implemented yet.
+- **glTF skins / morph** — load-time rest pose plus runtime updates under `Model.Advance` (see animation / CPU skinning).
 - **Mesh tangents** — standard vertex layout includes tangents. glTF `TANGENT` is loaded when present; otherwise tangents are generated from UVs (`geom.GenerateTangents`). Normal maps prefer mesh TBN and fall back to the cotangent frame.
 - **Studio softbox IBL (GGX)** — analytic RoomEnvironment-class radiance (wall/ceiling + key/fill/rim softboxes) for the ambient GGX path, still combined with `SetGroundRadiance` for the lower hemisphere.
 - **Environment probes (PMREM-class)** — `NewEnvironmentFromLatLong` / `NewStudioEnvironment` convert equirectangular plates through cube-face GGX convolution into a specular latlong with roughness mips plus an irradiance map; `Renderer.SetEnvironment` binds look HDRIs into the GGX ambient path (analytic softbox remains the fallback).

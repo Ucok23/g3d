@@ -7,20 +7,73 @@ import (
 	"math"
 
 	"github.com/gogpu/g3d"
-	"github.com/gogpu/g3d/internal/geom"
 )
 
 // pendingSkin holds a mesh that needs bind-pose skinning after the node tree exists.
 type pendingSkin struct {
-	geom    *g3d.BufferGeometry
+	geom     *g3d.BufferGeometry
 	meshNode *g3d.Node
-	skinIdx int
-	joints  *elems
-	weights *elems
+	skinIdx  int
+	joints   *elems
+	weights  *elems
+}
+
+// pendingMorph is recorded while building geometry so runtime weight animation works.
+type pendingMorph struct {
+	geom     *g3d.BufferGeometry
+	meshNode *g3d.Node
+	base     []float32
+	deltas   []morphDelta
+	weights  []float64
 }
 
 // morphTarget is one morph target's attribute accessors (sparse map).
 type morphTarget map[string]int
+
+func (l *loader) loadMorphDeltas(a attrs, targets []morphTarget) ([]morphDelta, error) {
+	n := a.pos.count
+	out := make([]morphDelta, len(targets))
+	for ti, t := range targets {
+		var d morphDelta
+		if idx, ok := t["POSITION"]; ok {
+			delta, err := l.accessor(idx)
+			if err != nil {
+				return nil, fmt.Errorf("morph POSITION: %w", err)
+			}
+			if delta.ncomp != 3 || delta.count != n {
+				return nil, fmt.Errorf("morph POSITION must be VEC3 with %d elements", n)
+			}
+			d.pos = densifyVec3(delta, n)
+		}
+		if idx, ok := t["NORMAL"]; ok && a.norm != nil {
+			delta, err := l.accessor(idx)
+			if err != nil {
+				return nil, fmt.Errorf("morph NORMAL: %w", err)
+			}
+			if delta.ncomp != 3 || delta.count != n {
+				return nil, fmt.Errorf("morph NORMAL must be VEC3 with %d elements", n)
+			}
+			d.nrm = densifyVec3(delta, n)
+		}
+		if idx, ok := t["TANGENT"]; ok && a.tangent != nil {
+			delta, err := l.accessor(idx)
+			if err != nil {
+				return nil, fmt.Errorf("morph TANGENT: %w", err)
+			}
+			if (delta.ncomp != 3 && delta.ncomp != 4) || delta.count != n {
+				return nil, fmt.Errorf("morph TANGENT must be VEC3/VEC4 with %d elements", n)
+			}
+			d.tan = make([]float32, n*3)
+			for i := 0; i < n; i++ {
+				d.tan[i*3+0] = delta.float(i, 0)
+				d.tan[i*3+1] = delta.float(i, 1)
+				d.tan[i*3+2] = delta.float(i, 2)
+			}
+		}
+		out[ti] = d
+	}
+	return out, nil
+}
 
 func parseMorphTargets(raw json.RawMessage) ([]morphTarget, error) {
 	if len(raw) == 0 || string(raw) == "null" {
@@ -177,117 +230,41 @@ func floatElems(data []float32, ncomp int) *elems {
 	}
 }
 
-// applyPendingSkins bakes each skinned mesh into its current joint pose (usually the
-// file's rest pose). Runtime animation is not applied — this is a static first slice.
-func (l *loader) applyPendingSkins() {
+func (l *loader) applyPendingMorphs(m *Model) {
+	for _, p := range l.pendingMorphs {
+		rm := &runtimeMorph{
+			meshNode: p.meshNode,
+			geom:     p.geom,
+			base:     p.base,
+			deltas:   p.deltas,
+			weights:  append([]float64(nil), p.weights...),
+		}
+		m.morphs = append(m.morphs, rm)
+	}
+	l.pendingMorphs = nil
+}
+
+// applyPendingSkins registers CPU runtime skins (rest-pose apply + per-frame Advance).
+func (l *loader) applyPendingSkins(m *Model) {
 	for _, p := range l.pendingSkins {
-		if err := l.bakeSkin(p); err != nil {
+		if err := l.registerRuntimeSkin(p, m); err != nil {
 			l.warnf("skin %d could not be applied: %v (mesh kept in authored rest pose)", p.skinIdx, err)
+			continue
+		}
+		// Link morph → skin when they share geometry so Advance morphs then skins.
+		skin := m.skins[len(m.skins)-1]
+		for _, morph := range m.morphs {
+			if morph.geom == p.geom {
+				morph.skinned = skin
+				morph.geom = nil
+				skin.morph = morph
+				skin.rest = append([]float32(nil), morph.base...)
+				skin.apply()
+				break
+			}
 		}
 	}
 	l.pendingSkins = nil
-}
-
-func (l *loader) bakeSkin(p pendingSkin) error {
-	if p.skinIdx < 0 || p.skinIdx >= len(l.doc.Skins) {
-		return fmt.Errorf("skin index %d out of range", p.skinIdx)
-	}
-	sk := &l.doc.Skins[p.skinIdx]
-	if len(sk.Joints) == 0 {
-		return fmt.Errorf("skin has no joints")
-	}
-	if p.joints == nil || p.weights == nil {
-		return fmt.Errorf("missing JOINTS_0 or WEIGHTS_0")
-	}
-	n := p.geom.VertexCount()
-	if p.joints.count != n || p.weights.count != n {
-		return fmt.Errorf("joint/weight count mismatch")
-	}
-	if p.joints.ncomp < 4 || p.weights.ncomp < 4 {
-		return fmt.Errorf("JOINTS_0/WEIGHTS_0 must be VEC4")
-	}
-
-	ibm := make([]mat4, len(sk.Joints))
-	for i := range ibm {
-		ibm[i] = identity()
-	}
-	if sk.InverseBindMatrices != nil {
-		e, err := l.accessor(*sk.InverseBindMatrices)
-		if err != nil {
-			return err
-		}
-		if e.ncomp != 16 || e.count < len(sk.Joints) {
-			return fmt.Errorf("inverseBindMatrices must be MAT4 with at least %d elements", len(sk.Joints))
-		}
-		for i := range sk.Joints {
-			for c := 0; c < 16; c++ {
-				ibm[i][c] = float64(e.float(i, c))
-			}
-		}
-	}
-
-	// Joint matrices in mesh-local space: inv(meshWorld) * jointWorld * IBM.
-	meshWorld := nodeWorld(p.meshNode)
-	invMesh, ok := invertMat4(meshWorld)
-	if !ok {
-		return fmt.Errorf("mesh world matrix is singular")
-	}
-	jointMats := make([]mat4, len(sk.Joints))
-	for i, ji := range sk.Joints {
-		if ji < 0 || ji >= len(l.gNodes) || l.gNodes[ji] == nil {
-			return fmt.Errorf("joint node %d missing", ji)
-		}
-		jw := nodeWorld(l.gNodes[ji])
-		jointMats[i] = invMesh.mul(jw).mul(ibm[i])
-	}
-
-	verts := p.geom.Vertices()
-	fpv := geom.FloatsPerVertex
-	for i := 0; i < n; i++ {
-		base := i * fpv
-		px, py, pz := float64(verts[base]), float64(verts[base+1]), float64(verts[base+2])
-		nx, ny, nz := float64(verts[base+3]), float64(verts[base+4]), float64(verts[base+5])
-		tx, ty, tz := float64(verts[base+8]), float64(verts[base+9]), float64(verts[base+10])
-
-		var sp, sn, st [3]float64
-		var tw float64
-		for k := 0; k < 4; k++ {
-			ji := int(p.joints.uintComp(i, k))
-			w := float64(p.weights.float(i, k))
-			if w == 0 || ji < 0 || ji >= len(jointMats) {
-				continue
-			}
-			tw += w
-			m := jointMats[ji]
-			sp[0] += w * (m[0]*px + m[4]*py + m[8]*pz + m[12])
-			sp[1] += w * (m[1]*px + m[5]*py + m[9]*pz + m[13])
-			sp[2] += w * (m[2]*px + m[6]*py + m[10]*pz + m[14])
-			sn[0] += w * (m[0]*nx + m[4]*ny + m[8]*nz)
-			sn[1] += w * (m[1]*nx + m[5]*ny + m[9]*nz)
-			sn[2] += w * (m[2]*nx + m[6]*ny + m[10]*nz)
-			st[0] += w * (m[0]*tx + m[4]*ty + m[8]*tz)
-			st[1] += w * (m[1]*tx + m[5]*ty + m[9]*tz)
-			st[2] += w * (m[2]*tx + m[6]*ty + m[10]*tz)
-		}
-		if tw > 1e-8 {
-			verts[base+0] = float32(sp[0])
-			verts[base+1] = float32(sp[1])
-			verts[base+2] = float32(sp[2])
-			nl := math.Sqrt(sn[0]*sn[0] + sn[1]*sn[1] + sn[2]*sn[2])
-			if nl > 1e-8 {
-				verts[base+3] = float32(sn[0] / nl)
-				verts[base+4] = float32(sn[1] / nl)
-				verts[base+5] = float32(sn[2] / nl)
-			}
-			tl := math.Sqrt(st[0]*st[0] + st[1]*st[1] + st[2]*st[2])
-			if tl > 1e-8 {
-				verts[base+8] = float32(st[0] / tl)
-				verts[base+9] = float32(st[1] / tl)
-				verts[base+10] = float32(st[2] / tl)
-			}
-		}
-	}
-	return nil
 }
 
 // uintComp returns component c of element i for integer joint indices.

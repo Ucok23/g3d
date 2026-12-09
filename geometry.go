@@ -82,6 +82,7 @@ type BufferGeometry struct {
 	vertices []float32
 	indices  []uint32
 	aabb     AABB
+	rev      uint64 // bumped when CPU skinning / morph rewrites vertices (GPU re-upload)
 }
 
 // NewBufferGeometry creates a Geometry from raw interleaved vertex data and indices.
@@ -119,6 +120,18 @@ func (g *BufferGeometry) VertexCount() int {
 // BoundingBox returns the axis-aligned bounding box.
 func (g *BufferGeometry) BoundingBox() AABB {
 	return g.aabb
+}
+
+// Revision returns a monotonic counter bumped when vertex data is rewritten in place
+// (for example by glTF CPU skinning). The renderer re-uploads when it changes.
+func (g *BufferGeometry) Revision() uint64 {
+	return g.rev
+}
+
+// Touch recomputes the AABB and bumps Revision after an in-place vertex rewrite.
+func (g *BufferGeometry) Touch() {
+	g.aabb = computeAABB(g.vertices)
+	g.rev++
 }
 
 // computeAABB extracts position data from interleaved vertices and computes an AABB.

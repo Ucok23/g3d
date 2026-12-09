@@ -6,22 +6,24 @@ import "encoding/json"
 // follow the glTF 2.0 specification.
 
 type document struct {
-	Asset              asset         `json:"asset"`
-	ExtensionsUsed     []string      `json:"extensionsUsed"`
-	ExtensionsRequired []string      `json:"extensionsRequired"`
-	Scene              *int          `json:"scene"`
-	Scenes             []scene       `json:"scenes"`
-	Nodes              []node        `json:"nodes"`
-	Meshes             []mesh        `json:"meshes"`
-	Materials          []material    `json:"materials"`
-	Accessors          []accessor    `json:"accessors"`
-	BufferViews        []bufferView  `json:"bufferViews"`
-	Buffers            []buffer      `json:"buffers"`
-	Cameras            []interface{} `json:"cameras"`
-	Textures           []texture     `json:"textures"`
-	Images             []imageRef    `json:"images"`
-	Samplers           []sampler     `json:"samplers"`
-	Skins              []skin        `json:"skins"`
+	Asset              asset                       `json:"asset"`
+	ExtensionsUsed     []string                    `json:"extensionsUsed"`
+	ExtensionsRequired []string                    `json:"extensionsRequired"`
+	Extensions         map[string]json.RawMessage  `json:"extensions"`
+	Scene              *int                        `json:"scene"`
+	Scenes             []scene                     `json:"scenes"`
+	Nodes              []node                      `json:"nodes"`
+	Meshes             []mesh                      `json:"meshes"`
+	Materials          []material                  `json:"materials"`
+	Accessors          []accessor                  `json:"accessors"`
+	BufferViews        []bufferView                `json:"bufferViews"`
+	Buffers            []buffer                    `json:"buffers"`
+	Cameras            []interface{}               `json:"cameras"`
+	Textures           []texture                   `json:"textures"`
+	Images             []imageRef                  `json:"images"`
+	Samplers           []sampler                   `json:"samplers"`
+	Skins              []skin                      `json:"skins"`
+	Animations         []animation                 `json:"animations"`
 }
 
 type asset struct {
@@ -35,15 +37,38 @@ type scene struct {
 }
 
 type node struct {
-	Name        string    `json:"name"`
-	Children    []int     `json:"children"`
-	Mesh        *int      `json:"mesh"`
-	Camera      *int      `json:"camera"`
-	Skin        *int      `json:"skin"`
-	Matrix      []float64 `json:"matrix"`
-	Translation []float64 `json:"translation"`
-	Rotation    []float64 `json:"rotation"`
-	Scale       []float64 `json:"scale"`
+	Name        string                     `json:"name"`
+	Children    []int                      `json:"children"`
+	Mesh        *int                       `json:"mesh"`
+	Camera      *int                       `json:"camera"`
+	Skin        *int                       `json:"skin"`
+	Matrix      []float64                  `json:"matrix"`
+	Translation []float64                  `json:"translation"`
+	Rotation    []float64                  `json:"rotation"`
+	Scale       []float64                  `json:"scale"`
+	Extensions  map[string]json.RawMessage `json:"extensions"`
+}
+
+type animation struct {
+	Name     string             `json:"name"`
+	Channels []animationChannel `json:"channels"`
+	Samplers []animationSampler `json:"samplers"`
+}
+
+type animationChannel struct {
+	Sampler int                   `json:"sampler"`
+	Target  animationChannelTarget `json:"target"`
+}
+
+type animationChannelTarget struct {
+	Node *int   `json:"node"`
+	Path string `json:"path"` // translation | rotation | scale | weights
+}
+
+type animationSampler struct {
+	Input         int    `json:"input"`
+	Output        int    `json:"output"`
+	Interpolation string `json:"interpolation"` // LINEAR | STEP | CUBICSPLINE
 }
 
 type mesh struct {
