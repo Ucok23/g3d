@@ -43,7 +43,7 @@ type LightData struct {
 //	offset 208: LightCount          uint32       (4 bytes)
 //	offset 212: Flags               uint32       (4 bytes, see the frame flags of the renderer)
 //	offset 216: Exposure            float32      (4 bytes, tone-mapping exposure multiplier)
-//	offset 220: Pad                 uint32       (4 bytes)
+//	offset 220: EnvIntensity        float32      (4 bytes, Environment probe scale; 1 when unbound)
 //	offset 224: LightViewProjection [16]float32  (64 bytes, directional shadow matrix)
 //	offset 288: ShadowParams        [4]float32   (16 bytes: depthBias, normalBias, texelSize, shadowLightIdx+1)
 //	offset 304: ShadowSoft          [4]float32   (16 bytes: mapWorldWidth, depthRangeWorld, softness tan(angular radius), mapWorldHeight)
@@ -55,7 +55,7 @@ type FrameUniformsData struct {
 	LightCount          uint32
 	Flags               uint32
 	Exposure            float32
-	Pad                 uint32
+	EnvIntensity        float32
 	LightViewProjection [16]float32
 	ShadowParams        [4]float32
 	ShadowSoft          [4]float32
@@ -116,7 +116,7 @@ func PackFrameUniforms(data *FrameUniformsData) []byte {
 
 	binary.LittleEndian.PutUint32(buf[212:216], data.Flags)
 	binary.LittleEndian.PutUint32(buf[216:220], math.Float32bits(data.Exposure))
-	// Pad at [220:224] is zeroed.
+	binary.LittleEndian.PutUint32(buf[220:224], math.Float32bits(data.EnvIntensity))
 
 	// LightViewProjection: 64 bytes at [224:288]
 	off = 224

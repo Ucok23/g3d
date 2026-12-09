@@ -76,6 +76,10 @@ type Renderer struct {
 	toneMapping     ToneMapping
 	shadingModel    ShadingModel
 	ground          [4]float32
+	env             *Environment
+	envSpecularGPU  *gpuTexture
+	envIrradianceGPU *gpuTexture
+	envDummyGPU     *gpuTexture // 1x1 black bound when no Environment is set
 	noEmissive      bool
 	noSpecular      bool
 	exposure        float32
@@ -297,6 +301,13 @@ func (r *Renderer) buildFrameUniforms(scene *Scene, camera Camera, cameraPos Vec
 	data.Flags = r.frameFlags()
 	data.Ground = r.ground
 	data.Exposure = r.Exposure()
+	data.EnvIntensity = 1
+	if r.env != nil {
+		data.EnvIntensity = r.env.intensity
+		if data.EnvIntensity <= 0 {
+			data.EnvIntensity = 1
+		}
+	}
 
 	lightIdx := uint32(0)
 	scene.TraverseVisible(func(node *Node) {
@@ -452,9 +463,17 @@ func (r *Renderer) drawBucket(
 				{Binding: 0, Buffer: r.frameUniformBuf, Size: gpu.FrameUniformsSize},
 			}
 			if pipeKey.ShaderID == gpu.ShaderStandard {
+				specTex, irrTex, err := r.environmentTextures(device, queue)
+				if err != nil {
+					return fmt.Errorf("environment textures: %w", err)
+				}
 				frameEntries = append(frameEntries,
 					wgpu.BindGroupEntry{Binding: 1, TextureView: shadowView},
 					wgpu.BindGroupEntry{Binding: 2, Sampler: shadowSampler},
+					wgpu.BindGroupEntry{Binding: 3, TextureView: specTex.view},
+					wgpu.BindGroupEntry{Binding: 4, Sampler: specTex.sampler},
+					wgpu.BindGroupEntry{Binding: 5, TextureView: irrTex.view},
+					wgpu.BindGroupEntry{Binding: 6, Sampler: irrTex.sampler},
 				)
 			}
 			fbg, err := device.CreateBindGroup(&wgpu.BindGroupDescriptor{
@@ -696,10 +715,10 @@ func (r *Renderer) ensureObjectPool(device *wgpu.Device, idx int) error {
 	}
 
 	// Material uniform pool must match the object pool size.
-	// Use 64 bytes (StandardMaterial size) as the max — BasicMaterial (16 bytes)
-	// fits within 64 bytes with zero padding, and WriteBuffer only writes the
+	// Use 80 bytes (StandardMaterial size) as the max — BasicMaterial (16 bytes)
+	// fits within 80 bytes with zero padding, and WriteBuffer only writes the
 	// actual data length.
-	const maxMaterialUniformSize = 64
+	const maxMaterialUniformSize = 80
 	for idx >= len(r.materialUniformBufs) {
 		n := len(r.materialUniformBufs)
 		buf, err := device.CreateBuffer(&wgpu.BufferDescriptor{

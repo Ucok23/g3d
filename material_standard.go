@@ -33,11 +33,16 @@ type StandardMaterial struct {
 	emissiveMap          *Texture
 	normalMap            *Texture
 	normalScale          float32
+	clearcoat            float32
+	clearcoatRoughness   float32
+	transmission         float32
+	ior                  float32
 }
 
 // NewStandardMaterial creates a PBR material with the given options.
 // Defaults: color=White, metallic=0, roughness=0.5, emissive=Black,
-// opacity=1, alphaMode=Opaque, alphaCutoff=0.5, occlusionStrength=1, normalScale=1.
+// opacity=1, alphaMode=Opaque, alphaCutoff=0.5, occlusionStrength=1, normalScale=1,
+// clearcoat=0, clearcoatRoughness=0, transmission=0, ior=1.5.
 func NewStandardMaterial(opts ...MaterialOption) *StandardMaterial {
 	m := &StandardMaterial{
 		color:             White,
@@ -49,6 +54,7 @@ func NewStandardMaterial(opts ...MaterialOption) *StandardMaterial {
 		alphaCutoff:       0.5,
 		occlusionStrength: 1,
 		normalScale:       1,
+		ior:               1.5,
 	}
 	for _, opt := range opts {
 		opt.applyStandard(m)
@@ -62,6 +68,9 @@ func (m *StandardMaterial) ShaderID() string { return shaderStandard }
 // RenderBucket returns the appropriate bucket based on AlphaMode:
 //   - AlphaModeOpaque, AlphaModeMask -> RenderBucketOpaque
 //   - AlphaModeBlend -> RenderBucketTransparent
+//
+// Transmission uses a single-layer env refraction approx in the opaque GGX path
+// (the forward pass currently draws the opaque bucket only).
 func (m *StandardMaterial) RenderBucket() RenderBucket {
 	if m.alphaMode == AlphaModeBlend {
 		return RenderBucketTransparent
@@ -93,6 +102,19 @@ func (m *StandardMaterial) NormalMap() *Texture { return m.normalMap }
 // NormalScale returns the normal map XY scale factor (default 1.0).
 func (m *StandardMaterial) NormalScale() float32 { return m.normalScale }
 
+// Clearcoat returns the clearcoat layer strength in [0, 1] (KHR_materials_clearcoat).
+func (m *StandardMaterial) Clearcoat() float32 { return m.clearcoat }
+
+// ClearcoatRoughness returns the clearcoat layer roughness in [0, 1].
+func (m *StandardMaterial) ClearcoatRoughness() float32 { return m.clearcoatRoughness }
+
+// Transmission returns the dielectric transmission factor in [0, 1]
+// (KHR_materials_transmission).
+func (m *StandardMaterial) Transmission() float32 { return m.transmission }
+
+// IOR returns the index of refraction (KHR_materials_ior, default 1.5).
+func (m *StandardMaterial) IOR() float32 { return m.ior }
+
 // Wireframe reports whether the material renders as wireframe.
 func (m *StandardMaterial) Wireframe() bool { return m.wireframe }
 
@@ -117,7 +139,7 @@ func (m *StandardMaterial) AlphaMode() AlphaMode { return m.alphaMode }
 // AlphaCutoff returns the alpha test threshold for AlphaModeMask.
 func (m *StandardMaterial) AlphaCutoff() float32 { return m.alphaCutoff }
 
-// UniformData returns 64 bytes encoding the material properties for GPU upload.
+// UniformData returns 80 bytes encoding the material properties for GPU upload.
 // The alpha component of color is pre-multiplied with opacity.
 //
 // Layout (matches WGSL MaterialUniforms struct):
@@ -131,9 +153,10 @@ func (m *StandardMaterial) AlphaCutoff() float32 { return m.alphaCutoff }
 //	offset 24: alpha_cutoff      float32
 //	offset 28: double_sided      float32 (1 when the material is double-sided, else 0)
 //	offset 32: emissive RGB      [3]float32 + occlusion_strength (16 bytes)
-//	offset 48: normal_scale      float32 + 3x pad (16 bytes)
+//	offset 48: normal_scale, clearcoat, clearcoat_roughness, transmission
+//	offset 64: ior + 3x pad (16 bytes)
 func (m *StandardMaterial) UniformData() []byte {
-	var buf [64]byte
+	var buf [80]byte
 	// Color RGBA (vec4<f32>, 16 bytes)
 	binary.LittleEndian.PutUint32(buf[0:4], math.Float32bits(m.color.R))
 	binary.LittleEndian.PutUint32(buf[4:8], math.Float32bits(m.color.G))
@@ -152,7 +175,16 @@ func (m *StandardMaterial) UniformData() []byte {
 	binary.LittleEndian.PutUint32(buf[36:40], math.Float32bits(m.emissive.G))
 	binary.LittleEndian.PutUint32(buf[40:44], math.Float32bits(m.emissive.B))
 	binary.LittleEndian.PutUint32(buf[44:48], math.Float32bits(m.occlusionStrength))
-	// Normal scale + pad (vec4<f32>, 16 bytes)
+	// Clearcoat / transmission pack (vec4<f32>, 16 bytes)
 	binary.LittleEndian.PutUint32(buf[48:52], math.Float32bits(m.normalScale))
+	binary.LittleEndian.PutUint32(buf[52:56], math.Float32bits(m.clearcoat))
+	binary.LittleEndian.PutUint32(buf[56:60], math.Float32bits(m.clearcoatRoughness))
+	binary.LittleEndian.PutUint32(buf[60:64], math.Float32bits(m.transmission))
+	// IOR + pad (vec4<f32>, 16 bytes)
+	ior := m.ior
+	if ior < 1 {
+		ior = 1.5
+	}
+	binary.LittleEndian.PutUint32(buf[64:68], math.Float32bits(ior))
 	return buf[:]
 }

@@ -39,6 +39,7 @@ const (
 	frameFlagNoEmissive      uint32 = 1 << 4 // skip emissive (multi-pass accumulation adds it once)
 	frameFlagNoSpecular      uint32 = 1 << 5 // diffuse only (point-sampled sky lights would draw speckles)
 	frameFlagGGX             uint32 = 1 << 6 // Cook-Torrance GGX + Fresnel + split-sum ambient instead of Blinn-Phong
+	frameFlagEnvMap          uint32 = 1 << 7 // sample bound Environment probe instead of analytic softbox
 )
 
 // isSRGBFormat reports whether writing to a texture of this format encodes linear values to sRGB in hardware.
@@ -77,6 +78,9 @@ func (r *Renderer) frameFlags() uint32 {
 	}
 	if r.shadingModel == ShadingGGX {
 		flags |= frameFlagGGX
+	}
+	if r.env != nil {
+		flags |= frameFlagEnvMap
 	}
 	switch r.toneMapping {
 	case ToneMappingReinhard:

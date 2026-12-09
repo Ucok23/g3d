@@ -307,8 +307,8 @@ func TestStandardMaterialRenderBucket(t *testing.T) {
 func TestStandardMaterialUniformDataSize(t *testing.T) {
 	m := NewStandardMaterial()
 	data := m.UniformData()
-	if len(data) != 64 {
-		t.Fatalf("UniformData length = %d, want 64", len(data))
+	if len(data) != 80 {
+		t.Fatalf("UniformData length = %d, want 80", len(data))
 	}
 }
 
@@ -356,9 +356,40 @@ func TestStandardMaterialUniformDataLayout(t *testing.T) {
 		t.Errorf("alpha_cutoff at offset 24 = %v, want 0.6", got)
 	}
 
-	// Padding at offset 28 should be zero
+	// Double-sided flag at offset 28 should be zero for the default
 	if got := readF32(28); got != 0 {
-		t.Errorf("padding at offset 28 = %v, want 0", got)
+		t.Errorf("double_sided at offset 28 = %v, want 0", got)
+	}
+}
+
+func TestStandardMaterialClearcoatTransmissionIOR(t *testing.T) {
+	m := NewStandardMaterial(
+		WithClearcoat(0.7),
+		WithClearcoatRoughness(0.2),
+		WithTransmission(0.4),
+		WithIOR(1.4),
+	)
+	if m.Clearcoat() != 0.7 || m.ClearcoatRoughness() != 0.2 {
+		t.Errorf("clearcoat = %v/%v", m.Clearcoat(), m.ClearcoatRoughness())
+	}
+	if m.Transmission() != 0.4 || m.IOR() != 1.4 {
+		t.Errorf("transmission/ior = %v/%v", m.Transmission(), m.IOR())
+	}
+	data := m.UniformData()
+	readF32 := func(offset int) float32 {
+		return math.Float32frombits(binary.LittleEndian.Uint32(data[offset : offset+4]))
+	}
+	if got := readF32(52); got != 0.7 {
+		t.Errorf("clearcoat uniform = %v, want 0.7", got)
+	}
+	if got := readF32(56); got != 0.2 {
+		t.Errorf("clearcoatRoughness uniform = %v, want 0.2", got)
+	}
+	if got := readF32(60); got != 0.4 {
+		t.Errorf("transmission uniform = %v, want 0.4", got)
+	}
+	if got := readF32(64); got != 1.4 {
+		t.Errorf("ior uniform = %v, want 1.4", got)
 	}
 }
 

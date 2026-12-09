@@ -105,6 +105,9 @@ func (l *loader) warnf(format string, a ...any) {
 var supportedExtensions = map[string]bool{
 	"KHR_materials_unlit":             true, // an unlit g3d.BasicMaterial
 	"KHR_materials_emissive_strength": true, // multiplies the emissive factor
+	"KHR_materials_clearcoat":         true, // clearcoat factor + roughness (textures ignored for now)
+	"KHR_materials_transmission":      true, // transmission factor (texture ignored for now)
+	"KHR_materials_ior":               true, // index of refraction
 	"KHR_mesh_quantization":           true, // integer attributes, handled by the accessor reader
 	"KHR_texture_transform":           true, // textures are not used yet, so there is nothing to transform
 }
