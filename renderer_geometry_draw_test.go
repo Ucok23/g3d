@@ -89,9 +89,9 @@ func bufferCreates(trace *wgputest.Trace, label string) int {
 
 func TestRendererDrawsNonIndexedGeometry(t *testing.T) {
 	triangleVertices := []float32{
-		-0.5, -0.5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-		0.5, -0.5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0,
-		0, 0.5, 0, 0, 0, 1, 0.5, 1, 0, 0, 0, 0,
+		-0.5, -0.5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+		0.5, -0.5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+		0, 0.5, 0, 0, 0, 1, 0.5, 1, 0, 0, 0, 0, 1, 1, 1, 1,
 	}
 
 	for _, tc := range []struct {
@@ -175,9 +175,9 @@ func TestRendererRejectsNonIndexedGeometryWithoutVertices(t *testing.T) {
 
 func TestRendererRejectsInvalidNonIndexedVertexCount(t *testing.T) {
 	triangleVertices := []float32{
-		-0.5, -0.5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-		0.5, -0.5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0,
-		0, 0.5, 0, 0, 0, 1, 0.5, 1, 0, 0, 0, 0,
+		-0.5, -0.5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+		0.5, -0.5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+		0, 0.5, 0, 0, 0, 1, 0.5, 1, 0, 0, 0, 0, 1, 1, 1, 1,
 	}
 	invalidCounts := []struct {
 		name  string
@@ -224,9 +224,9 @@ func TestRendererRejectsInvalidNonIndexedVertexCount(t *testing.T) {
 
 func TestRendererPreservesIndexedGeometryDraw(t *testing.T) {
 	triangleVertices := []float32{
-		-0.5, -0.5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-		0.5, -0.5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0,
-		0, 0.5, 0, 0, 0, 1, 0.5, 1, 0, 0, 0, 0,
+		-0.5, -0.5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+		0.5, -0.5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1,
+		0, 0.5, 0, 0, 0, 1, 0.5, 1, 0, 0, 0, 0, 1, 1, 1, 1,
 	}
 	renderer, target, recorder := newGeometryDrawFixture(t)
 	geom := NewBufferGeometry(triangleVertices, []uint32{0, 1, 2})

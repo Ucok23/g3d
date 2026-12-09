@@ -21,6 +21,7 @@ type document struct {
 	Textures           []texture     `json:"textures"`
 	Images             []imageRef    `json:"images"`
 	Samplers           []sampler     `json:"samplers"`
+	Skins              []skin        `json:"skins"`
 }
 
 type asset struct {
@@ -48,6 +49,7 @@ type node struct {
 type mesh struct {
 	Name       string      `json:"name"`
 	Primitives []primitive `json:"primitives"`
+	Weights    []float64   `json:"weights"`
 }
 
 type primitive struct {
@@ -56,6 +58,14 @@ type primitive struct {
 	Material   *int            `json:"material"`
 	Mode       *int            `json:"mode"`
 	Targets    json.RawMessage `json:"targets"`
+}
+
+// skin is a glTF skin: joint nodes plus inverse bind matrices.
+type skin struct {
+	Name                string `json:"name"`
+	InverseBindMatrices *int   `json:"inverseBindMatrices"`
+	Skeleton            *int   `json:"skeleton"`
+	Joints              []int  `json:"joints"`
 }
 
 type material struct {

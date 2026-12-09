@@ -24,16 +24,16 @@ func TestLightKindValues(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestLightUniformSize(t *testing.T) {
-	if LightUniformSize != 32 {
-		t.Errorf("LightUniformSize = %d, want 32", LightUniformSize)
+	if LightUniformSize != 64 {
+		t.Errorf("LightUniformSize = %d, want 64", LightUniformSize)
 	}
 }
 
 func TestLightUniformBytesLength(t *testing.T) {
 	u := LightUniform{}
 	data := u.Bytes()
-	if len(data) != 32 {
-		t.Fatalf("Bytes() length = %d, want 32", len(data))
+	if len(data) != 64 {
+		t.Fatalf("Bytes() length = %d, want 64", len(data))
 	}
 }
 

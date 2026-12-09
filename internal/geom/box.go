@@ -5,14 +5,14 @@ package geom
 // The box is centered at the origin. Each face has 4 unique vertices with outward
 // normals and UV coordinates in [0,1]. The result is 24 vertices and 36 indices.
 //
-// Vertex data is interleaved: [px,py,pz, nx,ny,nz, u,v, tx,ty,tz,tw, ...] with 12 floats per vertex.
+// Vertex data is interleaved: [px,py,pz, nx,ny,nz, u,v, tx,ty,tz,tw, cr,cg,cb,ca, ...] with 16 floats per vertex.
 // Winding order is counter-clockwise when viewed from outside (front-face).
 func GenerateBox(width, height, depth float32) (vertices []float32, indices []uint32) {
 	hw := width * 0.5
 	hh := height * 0.5
 	hd := depth * 0.5
 
-	// Preallocate: 24 vertices * 12 floats, 36 indices.
+	// Preallocate: 24 vertices * 16 floats, 36 indices.
 	vertices = make([]float32, 0, 24*FloatsPerVertex)
 	indices = make([]uint32, 0, 36)
 

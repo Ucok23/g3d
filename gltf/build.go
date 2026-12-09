@@ -213,12 +213,15 @@ func (l *loader) build() (*Model, error) {
 			root.SetName(d.Scenes[si].Name)
 		}
 		l.bounds = bbox{}
+		l.gNodes = make([]*g3d.Node, len(d.Nodes))
+		l.pendingSkins = nil
 		visiting := map[int]bool{}
 		for _, ni := range top {
 			if err := l.addNode(&root.Node, ni, identity(), visiting); err != nil {
 				return nil, err
 			}
 		}
+		l.applyPendingSkins()
 		m.Scenes = append(m.Scenes, root)
 		if si == def {
 			m.Root, m.Bounds = root, l.bounds.aabb()
@@ -238,9 +241,6 @@ func (l *loader) addNode(parent *g3d.Node, ni int, parentWorld mat4, visiting ma
 	visiting[ni] = true
 	defer delete(visiting, ni)
 	n := &l.doc.Nodes[ni]
-	if n.Skin != nil {
-		l.warnf("skins are ignored: skinned meshes are drawn in their rest pose")
-	}
 	if n.Camera != nil {
 		l.warnf("cameras are ignored")
 	}
@@ -260,8 +260,13 @@ func (l *loader) addNode(parent *g3d.Node, ni int, parentWorld mat4, visiting ma
 	gn.SetRotation(g3d.Quat{X: float32(q[0]), Y: float32(q[1]), Z: float32(q[2]), W: float32(q[3])}.ToEuler())
 	gn.SetScale(g3d.Vec3{X: float32(s[0]), Y: float32(s[1]), Z: float32(s[2])})
 	parent.Add(gn)
+	l.gNodes[ni] = gn
 	if n.Mesh != nil {
-		if err := l.addMesh(gn, *n.Mesh, world); err != nil {
+		skin := -1
+		if n.Skin != nil {
+			skin = *n.Skin
+		}
+		if err := l.addMesh(gn, *n.Mesh, world, skin); err != nil {
 			return fmt.Errorf("gltf: node %d: %w", ni, err)
 		}
 	}
@@ -273,23 +278,40 @@ func (l *loader) addNode(parent *g3d.Node, ni int, parentWorld mat4, visiting ma
 	return nil
 }
 
-func (l *loader) addMesh(gn *g3d.Node, mi int, world mat4) error {
+func (l *loader) addMesh(gn *g3d.Node, mi int, world mat4, skinIdx int) error {
 	if mi < 0 || mi >= len(l.doc.Meshes) {
 		return fmt.Errorf("mesh %d does not exist (the asset has %d)", mi, len(l.doc.Meshes))
 	}
 	msh := &l.doc.Meshes[mi]
 	flip := world.det3() < 0
 	for pi := range msh.Primitives {
-		geom, err := l.geometry(mi, pi, flip)
+		geom, skinJoints, skinWeights, err := l.geometry(mi, pi, flip)
 		if errors.Is(err, errSkipped) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("mesh %d primitive %d: %w", mi, pi, err)
 		}
+		if skinIdx >= 0 {
+			if skinJoints == nil || skinWeights == nil {
+				l.warnf("skinned mesh without JOINTS_0/WEIGHTS_0: drawn in authored rest pose")
+			} else {
+				// Copy so bind-pose bake does not mutate the geometry cache.
+				verts := append([]float32(nil), geom.Vertices()...)
+				inds := append([]uint32(nil), geom.Indices()...)
+				geom = g3d.NewBufferGeometry(verts, inds)
+				l.pendingSkins = append(l.pendingSkins, pendingSkin{
+					geom:     geom,
+					meshNode: gn,
+					skinIdx:  skinIdx,
+					joints:   skinJoints,
+					weights:  skinWeights,
+				})
+			}
+		}
 		// grow the bounds with the vertices in world space
 		v := geom.Vertices()
-		for i := 0; i+2 < len(v); i += 12 {
+		for i := 0; i+2 < len(v); i += 16 {
 			l.bounds.add(world.point([3]float64{float64(v[i]), float64(v[i+1]), float64(v[i+2])}))
 		}
 		mesh := g3d.NewMesh(geom, l.material(msh.Primitives[pi].Material))
@@ -303,8 +325,9 @@ func (l *loader) addMesh(gn *g3d.Node, mi int, world mat4) error {
 
 // attrs are the vertex attributes of a primitive that the loader reads.
 type attrs struct {
-	pos, norm, uv, tangent *elems
-	spec                   uvSpec // how the texture coordinates are transformed
+	pos, norm, uv, tangent, color *elems
+	joints, weights               *elems
+	spec                          uvSpec // how the texture coordinates are transformed
 }
 
 // uvAt returns the texture coordinates of vertex i, with the KHR_texture_transform of the material applied.
@@ -354,8 +377,13 @@ func (l *loader) readAttrs(p *primitive, uv uvSpec) (attrs, error) {
 	} else if p.Material != nil && l.baseColor(p.Material) != nil {
 		l.warnf("a primitive has a base color texture but no %s: the texture reads one texel", name)
 	}
-	if _, ok := p.Attributes["COLOR_0"]; ok {
-		l.warnf("vertex colors (COLOR_0) are ignored")
+	if i, ok := p.Attributes["COLOR_0"]; ok {
+		if a.color, err = l.accessor(i); err != nil {
+			return a, err
+		}
+		if (a.color.ncomp != 3 && a.color.ncomp != 4) || a.color.count != a.pos.count {
+			return a, errors.New("COLOR_0 must be a VEC3/VEC4 with as many elements as POSITION")
+		}
 	}
 	if i, ok := p.Attributes["TANGENT"]; ok {
 		if a.tangent, err = l.accessor(i); err != nil {
@@ -363,6 +391,22 @@ func (l *loader) readAttrs(p *primitive, uv uvSpec) (attrs, error) {
 		}
 		if a.tangent.ncomp != 4 || a.tangent.count != a.pos.count {
 			return a, errors.New("TANGENT must be a VEC4 with as many elements as POSITION")
+		}
+	}
+	if i, ok := p.Attributes["JOINTS_0"]; ok {
+		if a.joints, err = l.accessor(i); err != nil {
+			return a, err
+		}
+		if a.joints.ncomp != 4 || a.joints.count != a.pos.count {
+			return a, errors.New("JOINTS_0 must be a VEC4 with as many elements as POSITION")
+		}
+	}
+	if i, ok := p.Attributes["WEIGHTS_0"]; ok {
+		if a.weights, err = l.accessor(i); err != nil {
+			return a, err
+		}
+		if a.weights.ncomp != 4 || a.weights.count != a.pos.count {
+			return a, errors.New("WEIGHTS_0 must be a VEC4 with as many elements as POSITION")
 		}
 	}
 	return a, nil
@@ -396,8 +440,8 @@ func (l *loader) readIndices(p *primitive, vertices int) ([]uint32, error) {
 
 // geometry builds (and caches) the geometry of one primitive: positions, normals (flat when the
 // asset has none) and the first texture coordinates, as a triangle list. It returns errSkipped for
-// a primitive the loader leaves out.
-func (l *loader) geometry(mi, pi int, flip bool) (*g3d.BufferGeometry, error) {
+// a primitive the loader leaves out. Joint/weight accessors are returned for deferred skin bake.
+func (l *loader) geometry(mi, pi int, flip bool) (*g3d.BufferGeometry, *elems, *elems, error) {
 	p := &l.doc.Meshes[mi].Primitives[pi]
 	var uv uvSpec
 	if slot := l.baseColor(p.Material); slot != nil {
@@ -406,44 +450,50 @@ func (l *loader) geometry(mi, pi int, flip bool) (*g3d.BufferGeometry, error) {
 	key := geomKey{mi, pi, flip, uv}
 	if g, ok := l.geoms[key]; ok {
 		if g == nil {
-			return nil, errSkipped
+			return nil, nil, nil, errSkipped
 		}
-		return g, nil
+		// Cached geometry: re-read attrs only for skin joints/weights (cheap accessor lookup).
+		a, err := l.readAttrs(p, uv)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return g, a.joints, a.weights, nil
 	}
-	g, err := l.buildGeometry(p, flip, uv)
+	g, joints, weights, err := l.buildGeometry(&l.doc.Meshes[mi], pi, flip, uv)
 	if errors.Is(err, errSkipped) {
 		l.geoms[key] = nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	l.geoms[key] = g
-	return g, nil
+	return g, joints, weights, nil
 }
 
-func (l *loader) buildGeometry(p *primitive, flip bool, uv uvSpec) (*g3d.BufferGeometry, error) {
+func (l *loader) buildGeometry(msh *mesh, pi int, flip bool, uv uvSpec) (*g3d.BufferGeometry, *elems, *elems, error) {
+	p := &msh.Primitives[pi]
 	mode := 4
 	if p.Mode != nil {
 		mode = *p.Mode
 	}
 	if mode < 4 || mode > 6 {
 		l.warnf("points and lines are ignored (primitive mode %d)", mode)
-		return nil, errSkipped
-	}
-	if len(p.Targets) > 0 && string(p.Targets) != "null" {
-		l.warnf("morph targets are ignored")
+		return nil, nil, nil, errSkipped
 	}
 	a, err := l.readAttrs(p, uv)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
+	}
+	if err := l.applyMorphDeltas(&a, p, msh.Weights); err != nil {
+		return nil, nil, nil, err
 	}
 	idx, err := l.readIndices(p, a.pos.count)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	tris, err := triangles(idx, mode)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	if flip { // a mirroring transform turns the front faces around
 		for i := 0; i+2 < len(tris); i += 3 {
@@ -451,15 +501,28 @@ func (l *loader) buildGeometry(p *primitive, flip bool, uv uvSpec) (*g3d.BufferG
 		}
 	}
 	if a.norm != nil {
-		return g3d.NewBufferGeometry(smoothVertices(a), tris), nil
+		return g3d.NewBufferGeometry(smoothVertices(a), tris), a.joints, a.weights, nil
 	}
 	verts, out := flatVertices(a, tris)
-	return g3d.NewBufferGeometry(verts, out), nil
+	return g3d.NewBufferGeometry(verts, out), a.joints, a.weights, nil
 }
 
-// smoothVertices lays out one vertex per accessor element: position, normal, uv, tangent.
+// colorAt returns the vertex color of element i (opaque white when COLOR_0 is absent).
+func (a attrs) colorAt(i int) (r, g, b, alpha float32) {
+	if a.color == nil {
+		return 1, 1, 1, 1
+	}
+	r, g, b = a.color.float(i, 0), a.color.float(i, 1), a.color.float(i, 2)
+	alpha = 1
+	if a.color.ncomp >= 4 {
+		alpha = a.color.float(i, 3)
+	}
+	return r, g, b, alpha
+}
+
+// smoothVertices lays out one vertex per accessor element: position, normal, uv, tangent, color.
 func smoothVertices(a attrs) []float32 {
-	verts := make([]float32, 0, a.pos.count*12)
+	verts := make([]float32, 0, a.pos.count*16)
 	for i := 0; i < a.pos.count; i++ {
 		u, v := a.uvAt(i)
 		var tx, ty, tz, tw float32
@@ -469,10 +532,12 @@ func smoothVertices(a attrs) []float32 {
 				tw = 1
 			}
 		}
+		cr, cg, cb, ca := a.colorAt(i)
 		verts = append(verts,
 			a.pos.float(i, 0), a.pos.float(i, 1), a.pos.float(i, 2),
 			a.norm.float(i, 0), a.norm.float(i, 1), a.norm.float(i, 2),
 			u, v, tx, ty, tz, tw,
+			cr, cg, cb, ca,
 		)
 	}
 	return verts
@@ -481,7 +546,7 @@ func smoothVertices(a attrs) []float32 {
 // flatVertices gives every triangle its own three vertices with the normal of the triangle (what the
 // specification says an asset without NORMAL looks like), and the indices that go with them.
 func flatVertices(a attrs, tris []uint32) ([]float32, []uint32) {
-	verts := make([]float32, 0, len(tris)*12)
+	verts := make([]float32, 0, len(tris)*16)
 	out := make([]uint32, 0, len(tris))
 	var next uint32
 	for t := 0; t+2 < len(tris); t += 3 {
@@ -501,7 +566,8 @@ func flatVertices(a attrs, tris []uint32) ([]float32, []uint32) {
 					tw = 1
 				}
 			}
-			verts = append(verts, p[k][0], p[k][1], p[k][2], n[0], n[1], n[2], u, v, tx, ty, tz, tw)
+			cr, cg, cb, ca := a.colorAt(idx)
+			verts = append(verts, p[k][0], p[k][1], p[k][2], n[0], n[1], n[2], u, v, tx, ty, tz, tw, cr, cg, cb, ca)
 			out = append(out, next)
 			next++
 		}
