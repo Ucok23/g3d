@@ -8,7 +8,6 @@ import (
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
-	_ "github.com/gogpu/wgpu/hal/vulkan"
 )
 
 // shadowTestScene places a floating occluder cube above a white ground plane under a straight-down sun.
