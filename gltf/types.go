@@ -6,29 +6,51 @@ import "encoding/json"
 // follow the glTF 2.0 specification.
 
 type document struct {
-	Asset              asset                       `json:"asset"`
-	ExtensionsUsed     []string                    `json:"extensionsUsed"`
-	ExtensionsRequired []string                    `json:"extensionsRequired"`
-	Extensions         map[string]json.RawMessage  `json:"extensions"`
-	Scene              *int                        `json:"scene"`
-	Scenes             []scene                     `json:"scenes"`
-	Nodes              []node                      `json:"nodes"`
-	Meshes             []mesh                      `json:"meshes"`
-	Materials          []material                  `json:"materials"`
-	Accessors          []accessor                  `json:"accessors"`
-	BufferViews        []bufferView                `json:"bufferViews"`
-	Buffers            []buffer                    `json:"buffers"`
-	Cameras            []interface{}               `json:"cameras"`
-	Textures           []texture                   `json:"textures"`
-	Images             []imageRef                  `json:"images"`
-	Samplers           []sampler                   `json:"samplers"`
-	Skins              []skin                      `json:"skins"`
-	Animations         []animation                 `json:"animations"`
+	Asset              asset                      `json:"asset"`
+	ExtensionsUsed     []string                   `json:"extensionsUsed"`
+	ExtensionsRequired []string                   `json:"extensionsRequired"`
+	Extensions         map[string]json.RawMessage `json:"extensions"`
+	Scene              *int                       `json:"scene"`
+	Scenes             []scene                    `json:"scenes"`
+	Nodes              []node                     `json:"nodes"`
+	Meshes             []mesh                     `json:"meshes"`
+	Materials          []material                 `json:"materials"`
+	Accessors          []accessor                 `json:"accessors"`
+	BufferViews        []bufferView               `json:"bufferViews"`
+	Buffers            []buffer                   `json:"buffers"`
+	Cameras            []camera                   `json:"cameras"`
+	Textures           []texture                  `json:"textures"`
+	Images             []imageRef                 `json:"images"`
+	Samplers           []sampler                  `json:"samplers"`
+	Skins              []skin                     `json:"skins"`
+	Animations         []animation                `json:"animations"`
 }
 
 type asset struct {
 	Version    string `json:"version"`
 	MinVersion string `json:"minVersion"`
+}
+
+// camera is a glTF camera. type selects perspective or orthographic.
+type camera struct {
+	Name         string        `json:"name"`
+	Type         string        `json:"type"`
+	Perspective  *perspective  `json:"perspective"`
+	Orthographic *orthographic `json:"orthographic"`
+}
+
+type perspective struct {
+	AspectRatio *float64 `json:"aspectRatio"`
+	YFOV        float64  `json:"yfov"`
+	ZFar        *float64 `json:"zfar"`
+	ZNear       float64  `json:"znear"`
+}
+
+type orthographic struct {
+	XMag  float64 `json:"xmag"`
+	YMag  float64 `json:"ymag"`
+	ZFar  float64 `json:"zfar"`
+	ZNear float64 `json:"znear"`
 }
 
 type scene struct {
@@ -56,7 +78,7 @@ type animation struct {
 }
 
 type animationChannel struct {
-	Sampler int                   `json:"sampler"`
+	Sampler int                    `json:"sampler"`
 	Target  animationChannelTarget `json:"target"`
 }
 

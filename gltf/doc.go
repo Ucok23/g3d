@@ -23,9 +23,13 @@
 // Vertex colors (COLOR_0) modulate base color. Morph targets and skins update at runtime through
 // Model.Play / Model.Advance (CPU re-skin + BufferGeometry.Revision for GPU re-upload).
 // KHR_lights_punctual directional/point/spot lights become g3d lights on their nodes.
+// Perspective and orthographic cameras become g3d cameras on Model.Cameras. The view pose
+// follows the node and ignores scale. A perspective camera with no zfar uses an infinite far plane.
+// When aspectRatio is omitted, AspectFromViewport is set and the camera starts at aspect 1;
+// call ApplyViewportAspect with the viewport ratio before rendering.
 //
 // What it does not do yet, and says so in Model.Warnings instead of failing: points and lines,
-// cameras, and true GPU vertex-shader skinning (joint palette in WGSL). Tangents (TANGENT) are
+// and true GPU vertex-shader skinning (joint palette in WGSL). Tangents (TANGENT) are
 // loaded when present; otherwise they are generated from UVs. An asset that requires an extension
 // the loader does not know (Draco, meshopt, ...) is refused with an error that names it.
 //

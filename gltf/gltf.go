@@ -31,13 +31,16 @@ type Model struct {
 
 	// Animations holds glTF animations (empty when the asset has none).
 	Animations []*Animation
+	// Cameras holds the cameras instantiated by nodes of the default scene.
+	// Call SyncCameras after moving those nodes by hand. Advance already syncs.
+	Cameras []*ModelCamera
 
 	// Runtime playback / skinning state (nil-safe; filled by the loader).
 	nodes   []*g3d.Node
 	skins   []*runtimeSkin
 	morphs  []*runtimeMorph
 	time    float64
-	playing int  // active animation index, or -1
+	playing int // active animation index, or -1
 	loop    bool
 }
 
@@ -88,22 +91,23 @@ func Parse(data []byte, opts ...Option) (*Model, error) {
 
 // loader holds the state of one Parse.
 type loader struct {
-	doc          *document
-	bin          []byte
-	baseDir      string
-	buffers      [][]byte
-	warnings     []string
-	seen         map[string]bool
-	geoms        map[geomKey]*g3d.BufferGeometry
-	mats         map[int]g3d.Material
-	slots        map[int]*mapSlot        // the resolved base color texture of each material
-	texs         map[texKey]*g3d.Texture // built textures by (index, linear)
-	images       map[int]image.Image     // decoded images by index
-	pixels       int64                   // pixels of the images decoded so far
-	bounds       bbox
+	doc           *document
+	bin           []byte
+	baseDir       string
+	buffers       [][]byte
+	warnings      []string
+	seen          map[string]bool
+	geoms         map[geomKey]*g3d.BufferGeometry
+	mats          map[int]g3d.Material
+	slots         map[int]*mapSlot        // the resolved base color texture of each material
+	texs          map[texKey]*g3d.Texture // built textures by (index, linear)
+	images        map[int]image.Image     // decoded images by index
+	pixels        int64                   // pixels of the images decoded so far
+	bounds        bbox
 	gNodes        []*g3d.Node // glTF node index → built g3d node (per scene build)
 	pendingSkins  []pendingSkin
 	pendingMorphs []pendingMorph
+	cameras       []*ModelCamera
 }
 
 // warnf records a reason once.

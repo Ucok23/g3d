@@ -328,6 +328,21 @@ func TestMat4Perspective_NearFarMapping(t *testing.T) {
 	}
 }
 
+func TestMat4PerspectiveInfinite_NearAndDistant(t *testing.T) {
+	m := Mat4PerspectiveInfinite(Radians(60), 1, 0.5)
+	nearPoint := Vec4{0, 0, -0.5, 1}
+	clipNear := m.MulVec4(nearPoint)
+	if !approxEqual(clipNear.Z/clipNear.W, 0, 1e-4) {
+		t.Errorf("near plane maps to z_ndc = %v, want 0", clipNear.Z/clipNear.W)
+	}
+	farPoint := Vec4{0, 0, -1e6, 1}
+	clipFar := m.MulVec4(farPoint)
+	ndc := clipFar.Z / clipFar.W
+	if ndc <= 0.99 || ndc >= 1 {
+		t.Errorf("distant point maps to z_ndc = %v, want just below 1", ndc)
+	}
+}
+
 func TestMat4Perspective_NotOpenGL(t *testing.T) {
 	// Verify we are NOT using OpenGL convention Z [-1,1]
 	near := float32(1.0)

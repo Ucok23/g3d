@@ -112,6 +112,20 @@ func Mat4Perspective(fovYRadians, aspect, near, far float32) Mat4 {
 	return m
 }
 
+// Mat4PerspectiveInfinite returns a perspective projection with no far plane.
+// WebGPU clip space Z is [0, 1]: the near plane maps to 0 and depth approaches
+// 1 as distance grows. near must be > 0.
+func Mat4PerspectiveInfinite(fovYRadians, aspect, near float32) Mat4 {
+	f := float32(1.0 / math.Tan(float64(fovYRadians)*0.5))
+	var m Mat4
+	m[0] = f / aspect
+	m[5] = f
+	m[10] = -1
+	m[11] = -1
+	m[14] = -near
+	return m
+}
+
 // Mat4Ortho returns an orthographic projection matrix.
 //
 // Uses WebGPU clip space Z [0,1], NOT OpenGL Z [-1,1].
