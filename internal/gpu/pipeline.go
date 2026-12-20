@@ -15,12 +15,15 @@ import (
 //   - SurfaceFormat: the color target format (e.g., BGRA8Unorm)
 //   - DepthFormat: the depth attachment format (e.g., Depth24Plus)
 //   - DoubleSided: whether back-face culling is disabled
+//   - SampleCount: MSAA sample count (1 = off)
+//   - Blend: alpha blending with depth writes disabled
 type PipelineKey struct {
 	ShaderID      string
 	SurfaceFormat gputypes.TextureFormat
 	DepthFormat   gputypes.TextureFormat
 	DoubleSided   bool
 	SampleCount   uint32
+	Blend         bool
 }
 
 // PipelineBundle holds a compiled render pipeline and its associated layouts.
@@ -208,6 +211,16 @@ func (c *PipelineCache) createPipeline(key PipelineKey) (*PipelineBundle, error)
 		return nil, fmt.Errorf("g3d: create pipeline layout: %w", err)
 	}
 
+	target := gputypes.ColorTargetState{
+		Format:    key.SurfaceFormat,
+		WriteMask: gputypes.ColorWriteMaskAll,
+	}
+	depth := OpaqueDepthStencil(key.DepthFormat)
+	if key.Blend {
+		blend := gputypes.BlendStateAlpha()
+		target.Blend = &blend
+		depth = TransparentDepthStencil(key.DepthFormat)
+	}
 	pipeline, err := c.device.CreateRenderPipeline(&wgpu.RenderPipelineDescriptor{
 		Label:  "g3d_pipeline_" + key.ShaderID,
 		Layout: pipeLayout,
@@ -219,15 +232,10 @@ func (c *PipelineCache) createPipeline(key PipelineKey) (*PipelineBundle, error)
 		Fragment: &wgpu.FragmentState{
 			Module:     shader,
 			EntryPoint: shaderEntryFS,
-			Targets: []gputypes.ColorTargetState{
-				{
-					Format:    key.SurfaceFormat,
-					WriteMask: gputypes.ColorWriteMaskAll,
-				},
-			},
+			Targets:    []gputypes.ColorTargetState{target},
 		},
 		Primitive:    DefaultPrimitive(key.DoubleSided),
-		DepthStencil: OpaqueDepthStencil(key.DepthFormat),
+		DepthStencil: depth,
 		Multisample:  Multisample(key.SampleCount),
 	})
 	if err != nil {

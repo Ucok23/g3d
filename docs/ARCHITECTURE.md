@@ -138,7 +138,7 @@ Renderer.Render(scene, camera, targetView)
 | Background | none | Skybox, IBL (Phase 4) |
 | Opaque | front-to-back | Early Z rejection, minimize overdraw |
 | Transmissive | front-to-back | Transparent with depth-write (Phase 4) |
-| Transparent | back-to-front | Correct alpha blending (Phase 2) |
+| Transparent | back-to-front | Correct alpha blending |
 
 ### 3-Key Opaque Sort (validated against Three.js PR #15484)
 

@@ -37,6 +37,15 @@ func OpaqueDepthStencil(depthFormat gputypes.TextureFormat) *wgpu.DepthStencilSt
 	}
 }
 
+// TransparentDepthStencil is the depth state for alpha-blended draws: the
+// fragment still fails when an opaque surface is in front, and it does not
+// write depth, so later blended surfaces can composite behind it.
+func TransparentDepthStencil(depthFormat gputypes.TextureFormat) *wgpu.DepthStencilState {
+	ds := OpaqueDepthStencil(depthFormat)
+	ds.DepthWriteEnabled = false
+	return ds
+}
+
 // DefaultPrimitive returns a PrimitiveState for triangle list rendering.
 // When doubleSided is true, culling is disabled; otherwise back-face culling
 // is enabled with counter-clockwise front face (WebGPU default).

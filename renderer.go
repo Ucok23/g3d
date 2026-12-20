@@ -73,17 +73,17 @@ type Renderer struct {
 	defaultNormalTexture *gpuTexture
 
 	// How colors are treated (see ColorManagement); the zero value keeps the earlier behavior.
-	colorManagement ColorManagement
-	toneMapping     ToneMapping
-	shadingModel    ShadingModel
-	ground          [4]float32
-	env             *Environment
-	envSpecularGPU  *gpuTexture
+	colorManagement  ColorManagement
+	toneMapping      ToneMapping
+	shadingModel     ShadingModel
+	ground           [4]float32
+	env              *Environment
+	envSpecularGPU   *gpuTexture
 	envIrradianceGPU *gpuTexture
-	envDummyGPU     *gpuTexture // 1x1 black bound when no Environment is set
-	noEmissive      bool
-	noSpecular      bool
-	exposure        float32
+	envDummyGPU      *gpuTexture // 1x1 black bound when no Environment is set
+	noEmissive       bool
+	noSpecular       bool
+	exposure         float32
 
 	shadows shadowState
 
@@ -409,11 +409,22 @@ func (r *Renderer) recordFrame(
 	// but bind groups are only released at the start of the NEXT frame.
 	objPoolIdx := 0
 
-	// Draw opaque bucket.
+	// Draw opaque bucket, then blended buckets. Transparent draws are sorted
+	// back-to-front and use a pipeline with alpha blending and depth writes off.
 	if drawErr := r.drawBucket(renderPass, r.renderList.Opaque(), device, queue,
 		shadowView, shadowSampler, &objPoolIdx); drawErr != nil {
 		_ = renderPass.End()
 		return fmt.Errorf("g3d: draw opaque: %w", drawErr)
+	}
+	if drawErr := r.drawBucket(renderPass, r.renderList.Transmissive(), device, queue,
+		shadowView, shadowSampler, &objPoolIdx); drawErr != nil {
+		_ = renderPass.End()
+		return fmt.Errorf("g3d: draw transmissive: %w", drawErr)
+	}
+	if drawErr := r.drawBucket(renderPass, r.renderList.Transparent(), device, queue,
+		shadowView, shadowSampler, &objPoolIdx); drawErr != nil {
+		_ = renderPass.End()
+		return fmt.Errorf("g3d: draw transparent: %w", drawErr)
 	}
 
 	if err = renderPass.End(); err != nil {
@@ -450,6 +461,7 @@ func (r *Renderer) drawBucket(
 			DepthFormat:   r.depthFormat,
 			DoubleSided:   mat.DoubleSided(),
 			SampleCount:   r.effectiveSampleCount(),
+			Blend:         blendedBucket(mat.RenderBucket()),
 		}
 
 		if !pipelineSet || pipeKey != currentPipelineKey {
@@ -1001,6 +1013,13 @@ func mapBucket(b RenderBucket) render.RenderBucket {
 	default:
 		return render.BucketOpaque
 	}
+}
+
+// blendedBucket reports whether draws in this bucket use alpha blending and
+// leave the depth buffer unchanged. Transmissive stays on the opaque pipeline:
+// those surfaces still write depth.
+func blendedBucket(b RenderBucket) bool {
+	return b == RenderBucketTransparent
 }
 
 // materialID generates a stable identifier for a material instance. This is

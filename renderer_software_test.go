@@ -183,6 +183,153 @@ func TestAlphaMaskDiscardOnSoftwareBackend(t *testing.T) {
 	}
 }
 
+// TestBlendCompositesOverOpaqueOnSoftwareBackend draws a half-opacity green
+// box in front of a red box. Src-over blending has to leave both colors in the
+// center pixel. An opacity-1 control must cover the red box completely, and a
+// standard blend material at opacity 0.3 must stay visible (the mask cutoff
+// of 0.5 must not discard it).
+func TestBlendCompositesOverOpaqueOnSoftwareBackend(t *testing.T) {
+	const size uint32 = 64
+
+	renderFront := func(t *testing.T, front Material) [4]byte {
+		t.Helper()
+		provider := newSoftwareProvider(t, gputypes.TextureFormatRGBA8Unorm)
+		renderer, err := NewRenderer(provider)
+		if err != nil {
+			t.Fatalf("NewRenderer: %v", err)
+		}
+		defer renderer.Release()
+		renderer.SetSize(size, size)
+
+		scene := NewScene()
+		scene.SetBackground(Black)
+		back := NewMesh(NewBoxGeometry(2, 2, 0.2), NewBasicMaterial(WithColor(Red)))
+		back.MeshNode().SetPosition(Vec3{Z: -1})
+		scene.Add(back.MeshNode())
+		fg := NewMesh(NewBoxGeometry(1, 1, 1), front)
+		scene.Add(fg.MeshNode())
+
+		camera := NewPerspectiveCamera(60, 1, 0.1, 100)
+		camera.CameraNode().SetPosition(Vec3{Z: 3})
+
+		pixels := renderSoftwareRGBA8(t, provider, renderer, scene, camera, size)
+		i := (size/2*size + size/2) * 4
+		return [4]byte{pixels[i], pixels[i+1], pixels[i+2], pixels[i+3]}
+	}
+
+	t.Run("half opacity", func(t *testing.T) {
+		center := renderFront(t, NewBasicMaterial(WithColor(Green), WithOpacity(0.5)))
+		// 0.5 * green over red lands near (128, 128, 0).
+		if center[0] < 80 || center[0] > 180 || center[1] < 80 || center[1] > 180 || center[2] > 16 {
+			t.Errorf("center pixel = %v, want red and green blended", center)
+		}
+	})
+	t.Run("opaque control", func(t *testing.T) {
+		center := renderFront(t, NewBasicMaterial(WithColor(Green)))
+		if center[1] < 200 || center[0] > 16 {
+			t.Errorf("center pixel = %v, want the opaque green box", center)
+		}
+	})
+	t.Run("standard blend below old cutoff", func(t *testing.T) {
+		provider := newSoftwareProvider(t, gputypes.TextureFormatRGBA8Unorm)
+		renderer, err := NewRenderer(provider)
+		if err != nil {
+			t.Fatalf("NewRenderer: %v", err)
+		}
+		defer renderer.Release()
+		renderer.SetSize(size, size)
+
+		scene := NewScene()
+		scene.SetBackground(Black)
+		sun := NewDirectionalLight(WithLightColor(White), WithLightIntensity(1))
+		scene.Add(sun.LightNode())
+		back := NewMesh(NewBoxGeometry(2, 2, 0.2), NewBasicMaterial(WithColor(Red)))
+		back.MeshNode().SetPosition(Vec3{Z: -1})
+		scene.Add(back.MeshNode())
+		glass := NewMesh(NewBoxGeometry(1, 1, 1), NewStandardMaterial(
+			WithColor(White), WithRoughness(1), WithOpacity(0.3), WithAlphaMode(AlphaModeBlend)))
+		scene.Add(glass.MeshNode())
+
+		camera := NewPerspectiveCamera(60, 1, 0.1, 100)
+		camera.CameraNode().SetPosition(Vec3{Z: 3})
+		pixels := renderSoftwareRGBA8(t, provider, renderer, scene, camera, size)
+		i := (size/2*size + size/2) * 4
+		center := [4]byte{pixels[i], pixels[i+1], pixels[i+2], pixels[i+3]}
+		// Red shows through, and the lit white film raises green above a pure red pixel.
+		if center[0] < 80 || center[1] < 20 {
+			t.Errorf("center pixel = %v, want the blend material composited over red", center)
+		}
+	})
+}
+
+// TestBlendBackToFrontOnSoftwareBackend overlaps a far red blend box and a
+// near green blend box. Transparent draws are sorted back-to-front, so green
+// composites over red and the center pixel is greener than it is red.
+func TestBlendBackToFrontOnSoftwareBackend(t *testing.T) {
+	const size uint32 = 64
+
+	provider := newSoftwareProvider(t, gputypes.TextureFormatRGBA8Unorm)
+	renderer, err := NewRenderer(provider)
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	defer renderer.Release()
+	renderer.SetSize(size, size)
+
+	scene := NewScene()
+	scene.SetBackground(Black)
+	far := NewMesh(NewBoxGeometry(1.5, 1.5, 0.2), NewBasicMaterial(WithColor(Red), WithOpacity(0.5)))
+	far.MeshNode().SetPosition(Vec3{Z: -0.5})
+	scene.Add(far.MeshNode())
+	near := NewMesh(NewBoxGeometry(1, 1, 0.2), NewBasicMaterial(WithColor(Green), WithOpacity(0.5)))
+	near.MeshNode().SetPosition(Vec3{Z: 0.5})
+	scene.Add(near.MeshNode())
+
+	camera := NewPerspectiveCamera(60, 1, 0.1, 100)
+	camera.CameraNode().SetPosition(Vec3{Z: 3})
+
+	pixels := renderSoftwareRGBA8(t, provider, renderer, scene, camera, size)
+	i := (size/2*size + size/2) * 4
+	center := [4]byte{pixels[i], pixels[i+1], pixels[i+2], pixels[i+3]}
+	if center[1] <= center[0] || center[1] < 80 {
+		t.Errorf("center pixel = %v, want green composited over red", center)
+	}
+}
+
+// TestBlendOccludedByOpaqueOnSoftwareBackend puts a blended box behind an
+// opaque box. The depth test rejects the blended fragments, so the center
+// stays the opaque color.
+func TestBlendOccludedByOpaqueOnSoftwareBackend(t *testing.T) {
+	const size uint32 = 64
+
+	provider := newSoftwareProvider(t, gputypes.TextureFormatRGBA8Unorm)
+	renderer, err := NewRenderer(provider)
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	defer renderer.Release()
+	renderer.SetSize(size, size)
+
+	scene := NewScene()
+	scene.SetBackground(Black)
+	front := NewMesh(NewBoxGeometry(1.5, 1.5, 0.2), NewBasicMaterial(WithColor(Red)))
+	front.MeshNode().SetPosition(Vec3{Z: 0.5})
+	scene.Add(front.MeshNode())
+	behind := NewMesh(NewBoxGeometry(2, 2, 0.2), NewBasicMaterial(WithColor(Green), WithOpacity(0.5)))
+	behind.MeshNode().SetPosition(Vec3{Z: -0.5})
+	scene.Add(behind.MeshNode())
+
+	camera := NewPerspectiveCamera(60, 1, 0.1, 100)
+	camera.CameraNode().SetPosition(Vec3{Z: 3})
+
+	pixels := renderSoftwareRGBA8(t, provider, renderer, scene, camera, size)
+	i := (size/2*size + size/2) * 4
+	center := [4]byte{pixels[i], pixels[i+1], pixels[i+2], pixels[i+3]}
+	if center[0] < 200 || center[1] > 16 {
+		t.Errorf("center pixel = %v, want the opaque red box", center)
+	}
+}
+
 // renderSoftwareRGBA8 renders scene into a new size×size RGBA8 target on the
 // provider's device and returns its pixels.
 func renderSoftwareRGBA8(
