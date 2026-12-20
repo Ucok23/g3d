@@ -58,7 +58,34 @@ func render(t *testing.T, m *Model, mgmt g3d.ColorManagement) []byte {
 	// the triangle spans (0,0)..(1,1) in the XY plane: look at its middle
 	camera.CameraNode().SetPosition(g3d.Vec3{X: 0.35, Y: 0.35, Z: 2})
 	camera.CameraNode().LookAt(g3d.Vec3{X: 0.35, Y: 0.35})
+	return drawSoftware(t, device, renderer, scene, camera, size)
+}
 
+// renderCamera draws the model with the given camera on the software backend.
+func renderCamera(t *testing.T, m *Model, camera g3d.Camera) []byte {
+	t.Helper()
+	const size uint32 = 64
+	device, _, cleanup, err := wgputest.NewSoftwareDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	provider := &softwareProvider{device: device, format: gputypes.TextureFormatRGBA8Unorm}
+	renderer, err := g3d.NewRenderer(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer renderer.Release()
+	renderer.SetSize(size, size)
+
+	scene := g3d.NewScene()
+	scene.SetBackground(g3d.Black)
+	scene.Add(&m.Root.Node)
+	return drawSoftware(t, device, renderer, scene, camera, size)
+}
+
+func drawSoftware(t *testing.T, device *wgpu.Device, renderer *g3d.Renderer, scene *g3d.Scene, camera g3d.Camera, size uint32) []byte {
+	t.Helper()
 	target, err := device.CreateTexture(&wgpu.TextureDescriptor{
 		Label: "t", Size: wgpu.Extent3D{Width: size, Height: size, DepthOrArrayLayers: 1}, MipLevelCount: 1, SampleCount: 1,
 		Dimension: wgpu.TextureDimension2D, Format: wgpu.TextureFormatRGBA8Unorm,

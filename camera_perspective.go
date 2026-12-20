@@ -24,6 +24,7 @@ type PerspectiveCamera struct {
 	aspect     float32 // width / height
 	near       float32
 	far        float32
+	infinite   bool // far plane omitted; projection uses Mat4PerspectiveInfinite
 
 	projDirty bool
 	projCache Mat4
@@ -81,16 +82,33 @@ func (c *PerspectiveCamera) Near() float32 {
 	return c.near
 }
 
-// Far returns the far clipping plane distance.
+// Far returns the far clipping plane distance. An infinite far plane
+// reports positive infinity.
 func (c *PerspectiveCamera) Far() float32 {
+	if c.infinite {
+		return float32(math.Inf(1))
+	}
 	return c.far
 }
 
+// InfiniteFar reports whether the projection has no far clipping plane.
+func (c *PerspectiveCamera) InfiniteFar() bool { return c.infinite }
+
 // SetClipPlanes sets the near and far clipping plane distances and
-// invalidates the cached projection matrix.
+// invalidates the cached projection matrix. A finite far plane replaces
+// an earlier infinite projection.
 func (c *PerspectiveCamera) SetClipPlanes(near, far float32) {
 	c.near = near
 	c.far = far
+	c.infinite = false
+	c.projDirty = true
+}
+
+// SetInfiniteFar keeps the near plane and removes the far plane, matching
+// a glTF perspective camera that omits zfar.
+func (c *PerspectiveCamera) SetInfiniteFar(near float32) {
+	c.near = near
+	c.infinite = true
 	c.projDirty = true
 }
 
@@ -106,7 +124,11 @@ func (c *PerspectiveCamera) ViewMatrix() Mat4 {
 // aspect, near, or far changes.
 func (c *PerspectiveCamera) ProjectionMatrix() Mat4 {
 	if c.projDirty {
-		c.projCache = Mat4Perspective(c.fovRadians, c.aspect, c.near, c.far)
+		if c.infinite {
+			c.projCache = Mat4PerspectiveInfinite(c.fovRadians, c.aspect, c.near)
+		} else {
+			c.projCache = Mat4Perspective(c.fovRadians, c.aspect, c.near, c.far)
+		}
 		c.projDirty = false
 	}
 	return c.projCache

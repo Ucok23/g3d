@@ -117,6 +117,7 @@ func (m *Model) applyTime(t float64) {
 	for _, skin := range m.skins {
 		skin.apply()
 	}
+	m.SyncCameras()
 }
 
 func (a *Animation) sample(t float64) {

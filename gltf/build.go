@@ -216,6 +216,7 @@ func (l *loader) build() (*Model, error) {
 		l.gNodes = make([]*g3d.Node, len(d.Nodes))
 		l.pendingSkins = nil
 		l.pendingMorphs = nil
+		l.cameras = nil
 		visiting := map[int]bool{}
 		for _, ni := range top {
 			if err := l.addNode(&root.Node, ni, identity(), visiting); err != nil {
@@ -226,10 +227,13 @@ func (l *loader) build() (*Model, error) {
 		l.applyPendingMorphs(sceneModel)
 		l.applyPendingSkins(sceneModel)
 		l.buildAnimations(sceneModel)
+		sceneModel.Cameras = l.cameras
+		sceneModel.SyncCameras()
 		if si == def {
 			m.Root = root
 			m.Bounds = l.bounds.aabb()
 			m.Animations = sceneModel.Animations
+			m.Cameras = sceneModel.Cameras
 			m.nodes = sceneModel.nodes
 			m.skins = sceneModel.skins
 			m.morphs = sceneModel.morphs
@@ -252,9 +256,6 @@ func (l *loader) addNode(parent *g3d.Node, ni int, parentWorld mat4, visiting ma
 	visiting[ni] = true
 	defer delete(visiting, ni)
 	n := &l.doc.Nodes[ni]
-	if n.Camera != nil {
-		l.warnf("cameras are ignored")
-	}
 	loc, err := n.local()
 	if err != nil {
 		return fmt.Errorf("gltf: node %d: %w", ni, err)
@@ -268,6 +269,9 @@ func (l *loader) addNode(parent *g3d.Node, ni int, parentWorld mat4, visiting ma
 	gn := l.newSceneNode(n, name, t, q, s)
 	parent.Add(gn)
 	l.gNodes[ni] = gn
+	if n.Camera != nil {
+		l.addCamera(gn, *n.Camera)
+	}
 	if n.Mesh != nil {
 		skin := -1
 		if n.Skin != nil {
