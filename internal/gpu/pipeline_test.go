@@ -78,6 +78,20 @@ func TestPipelineKeyDoubleSided(t *testing.T) {
 	}
 }
 
+func TestPipelineKeyBlend(t *testing.T) {
+	a := PipelineKey{
+		ShaderID:      "basic",
+		SurfaceFormat: gputypes.TextureFormatBGRA8Unorm,
+		DepthFormat:   gputypes.TextureFormatDepth24Plus,
+	}
+	b := a
+	b.Blend = true
+
+	if a == b {
+		t.Errorf("different Blend PipelineKeys should not be equal")
+	}
+}
+
 func TestPipelineKeyAsMapKey(t *testing.T) {
 	m := make(map[PipelineKey]int)
 

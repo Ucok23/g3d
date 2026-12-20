@@ -351,14 +351,38 @@ func TestStandardMaterialUniformDataLayout(t *testing.T) {
 		t.Errorf("roughness at offset 20 = %v, want 0.4", got)
 	}
 
-	// AlphaCutoff at offset 24
-	if got := readF32(24); got != 0.6 {
-		t.Errorf("alpha_cutoff at offset 24 = %v, want 0.6", got)
+	// Opaque upload writes cutoff 0 so the shader keeps every fragment.
+	// AlphaCutoff() itself stays 0.6.
+	if got := readF32(24); got != 0 {
+		t.Errorf("alpha_cutoff at offset 24 = %v, want 0 for opaque", got)
 	}
 
 	// Double-sided flag at offset 28 should be zero for the default
 	if got := readF32(28); got != 0 {
 		t.Errorf("double_sided at offset 28 = %v, want 0", got)
+	}
+}
+
+func TestStandardMaterialUniformCutoffByAlphaMode(t *testing.T) {
+	readCutoff := func(m *StandardMaterial) float32 {
+		data := m.UniformData()
+		return math.Float32frombits(binary.LittleEndian.Uint32(data[24:28]))
+	}
+
+	mask := NewStandardMaterial(WithAlphaMode(AlphaModeMask), WithAlphaCutoff(0.6))
+	if got := readCutoff(mask); got != 0.6 {
+		t.Errorf("mask alpha_cutoff upload = %v, want 0.6", got)
+	}
+	if mask.AlphaCutoff() != 0.6 {
+		t.Errorf("mask AlphaCutoff() = %v, want 0.6", mask.AlphaCutoff())
+	}
+
+	blend := NewStandardMaterial(WithAlphaMode(AlphaModeBlend), WithOpacity(0.3), WithAlphaCutoff(0.5))
+	if got := readCutoff(blend); got != 0 {
+		t.Errorf("blend alpha_cutoff upload = %v, want 0", got)
+	}
+	if blend.AlphaCutoff() != 0.5 {
+		t.Errorf("blend AlphaCutoff() = %v, want 0.5", blend.AlphaCutoff())
 	}
 }
 
@@ -437,9 +461,10 @@ func TestStandardMaterialUniformDataDefaults(t *testing.T) {
 		t.Errorf("default roughness = %v, want 0.5", got)
 	}
 
-	// Default alphaCutoff=0.5
-	if got := readF32(24); got != 0.5 {
-		t.Errorf("default alpha_cutoff = %v, want 0.5", got)
+	// Default AlphaCutoff() is 0.5, but opaque upload writes 0 so the
+	// shader does not discard fragments with alpha below 0.5.
+	if got := readF32(24); got != 0 {
+		t.Errorf("default alpha_cutoff = %v, want 0 for opaque upload", got)
 	}
 
 	// Padding = 0

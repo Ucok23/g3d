@@ -34,6 +34,15 @@ func TestMapBucketTransmissive(t *testing.T) {
 	}
 }
 
+func TestBlendedBucket(t *testing.T) {
+	if !blendedBucket(RenderBucketTransparent) {
+		t.Error("transparent bucket should use the blend pipeline")
+	}
+	if blendedBucket(RenderBucketOpaque) || blendedBucket(RenderBucketTransmissive) {
+		t.Error("opaque and transmissive buckets should keep depth writes")
+	}
+}
+
 func TestMapBucketDefault(t *testing.T) {
 	// Unknown bucket should map to opaque.
 	got := mapBucket(RenderBucket(99))

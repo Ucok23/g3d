@@ -69,8 +69,7 @@ func (m *StandardMaterial) ShaderID() string { return shaderStandard }
 //   - AlphaModeOpaque, AlphaModeMask -> RenderBucketOpaque
 //   - AlphaModeBlend -> RenderBucketTransparent
 //
-// Transmission uses a single-layer env refraction approx in the opaque GGX path
-// (the forward pass currently draws the opaque bucket only).
+// Transmission uses a single-layer env refraction approx in the opaque GGX path.
 func (m *StandardMaterial) RenderBucket() RenderBucket {
 	if m.alphaMode == AlphaModeBlend {
 		return RenderBucketTransparent
@@ -165,7 +164,13 @@ func (m *StandardMaterial) UniformData() []byte {
 	// Scalar properties (3 x float32 + double_sided)
 	binary.LittleEndian.PutUint32(buf[16:20], math.Float32bits(m.metallic))
 	binary.LittleEndian.PutUint32(buf[20:24], math.Float32bits(m.roughness))
-	binary.LittleEndian.PutUint32(buf[24:28], math.Float32bits(m.alphaCutoff))
+	// The shader discards when alpha is below this cutoff. Only mask mode
+	// uses the cutoff; opaque and blend must keep fragments below 0.5.
+	cutoff := float32(0)
+	if m.alphaMode == AlphaModeMask {
+		cutoff = m.alphaCutoff
+	}
+	binary.LittleEndian.PutUint32(buf[24:28], math.Float32bits(cutoff))
 	if m.doubleSided {
 		// the shader turns the normal of a back face toward the viewer
 		binary.LittleEndian.PutUint32(buf[28:32], math.Float32bits(1))

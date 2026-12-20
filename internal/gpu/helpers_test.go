@@ -34,6 +34,20 @@ func TestOpaqueDepthStencilNoStencilWrite(t *testing.T) {
 	}
 }
 
+func TestTransparentDepthStencil(t *testing.T) {
+	ds := TransparentDepthStencil(gputypes.TextureFormatDepth24Plus)
+	if ds.DepthWriteEnabled {
+		t.Error("DepthWriteEnabled should be false for blended draws")
+	}
+	if ds.DepthCompare != gputypes.CompareFunctionLess {
+		t.Errorf("DepthCompare = %v, want Less", ds.DepthCompare)
+	}
+	opaque := OpaqueDepthStencil(gputypes.TextureFormatDepth24Plus)
+	if !opaque.DepthWriteEnabled {
+		t.Error("OpaqueDepthStencil should still write depth")
+	}
+}
+
 func TestDefaultPrimitiveCullBack(t *testing.T) {
 	ps := DefaultPrimitive(false)
 	if ps.CullMode != gputypes.CullModeBack {
