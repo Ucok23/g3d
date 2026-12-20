@@ -8,7 +8,6 @@ import (
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
-	_ "github.com/gogpu/wgpu/hal/vulkan"
 )
 
 func TestSetSampleCountValidationAndSoftwareFallback(t *testing.T) {
